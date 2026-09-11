@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
 import { saveSession } from '../utils/auth';
+import { supabase } from '../utils/supabase';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -58,14 +59,23 @@ export default function LoginScreen({ navigation }: any) {
           const email = profile.mail ?? profile.userPrincipalName ?? '';
 
           if (isAuthorizedStudent(email)) {
+            const { data: existingStudent } = await supabase
+              .from('student')
+              .select('student_id')
+              .eq('ms_account_id', email)
+              .maybeSingle();
+
+            const profileCompleted = !!existingStudent;
+
             await saveSession({
               accessToken: tokenResult.accessToken,
               refreshToken: tokenResult.refreshToken,
               email,
               expiresAt: Date.now() + (tokenResult.expiresIn ?? 3600) * 1000,
-              profileCompleted: false, // placeholder until Supabase check exists
+              profileCompleted,
             });
-            navigation.navigate('ProfileSetup', { email });
+
+            navigation.navigate(profileCompleted ? 'Dashboard' : 'ProfileSetup', { email });
           } else {
             navigation.navigate('AccessDenied', { email });
           }
