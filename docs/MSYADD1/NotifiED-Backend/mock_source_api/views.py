@@ -1,6 +1,27 @@
 from django.http import JsonResponse
 
 MOCK_POSTS = [
+        {
+        "source_type": "text",
+        "organization_name": "SAO",
+        "title": "Enrollment Reminder",
+        "content": "Reminder to all students: enrollment for the next term closes soon. Visit the registrar's office or the student portal to complete your enrollment.",
+        "posted_at": "2026-09-11T08:00:00Z",
+    },
+    {
+        "source_type": "text",
+        "organization_name": "SAO",
+        "title": "Scholarship Application Now Open",
+        "content": "The academic scholarship application for AY 2026-2027 is now open. Interested students may check eligibility requirements on the SAO page.",
+        "posted_at": "2026-09-10T15:00:00Z",
+    },
+    {
+        "source_type": "text",
+        "organization_name": "APC Administration",
+        "title": "Campus Closure Notice",
+        "content": "Please be advised that the campus will be closed for maintenance work. Classes will resume normally afterward. Check your email for updates.",
+        "posted_at": "2026-09-04T07:30:00Z",
+    },
     {
         "source_type": "text",
         "organization_name": "APC-JISSA",
