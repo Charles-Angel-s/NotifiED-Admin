@@ -22,6 +22,10 @@ load_dotenv()
 
 SUPABASE_URL = os.getenv('SUPABASE_URL')
 SUPABASE_SERVICE_ROLE_KEY = os.getenv('SUPABASE_SERVICE_ROLE_KEY')
+ADMIN_SUPABASE_URL = os.getenv('ADMIN_SUPABASE_URL')
+ADMIN_SUPABASE_KEY = os.getenv('ADMIN_SUPABASE_KEY')
+GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
+ADMIN_WEBHOOK_SECRET = os.getenv("ADMIN_WEBHOOK_SECRET")
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -31,7 +35,11 @@ SECRET_KEY = 'django-insecure-f(0eqe2#k-^bwz%%5=#ng0o5=m&0i488s1p(028hbytvf3dzwy
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = [
+    "127.0.0.1",
+    "localhost",
+    "printable-inherited-fingers-warrior.trycloudflare.com",
+]
 
 
 # Application definition
@@ -44,7 +52,6 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
-    'mock_source_api',
     'ingestion',
 ]
 MIDDLEWARE = [
