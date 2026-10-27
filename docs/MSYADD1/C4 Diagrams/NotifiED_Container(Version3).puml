@@ -1,0 +1,88 @@
+@startuml Container_NotifiED_v5
+ 
+title Container Diagram - NotifiED Mobile Application (Level 2)
+ 
+skinparam backgroundColor #FFFFFF
+skinparam defaultTextAlignment center
+skinparam roundcorner 10
+skinparam shadowing false
+skinparam ranksep 60
+skinparam nodesep 40
+ 
+skinparam rectangle {
+    BorderColor #666666
+    FontColor #FFFFFF
+    FontSize 12
+}
+ 
+skinparam arrow {
+    Color #666666
+    FontColor #333333
+    FontSize 10
+}
+ 
+' ===== Person =====
+rectangle "**Student**\n<size:9>A university student who wants to discover</size>\n<size:9>events, view calendar, access email, and</size>\n<size:9>manage their profile in one application.</size>" as student #08427B
+ 
+' ===== System Boundary =====
+package "NotifiED Mobile Application (React Native)" {
+ 
+    rectangle "**UI / Presentation Layer**\n<size:9>Screens for Dashboard (with AI search bar),</size>\n<size:9>Events (All/My Registration/Saved), Event</size>\n<size:9>Details, Organizations, Calendar (My Schedule/</size>\n<size:9>Campus Events), Notifications bell, and Profile</size>\n<size:9>(via avatar icon). Renders data and captures</size>\n<size:9>student interactions.</size>" as uiLayer #1168BD
+ 
+    together {
+        rectangle "**Auth Handler**\n<size:9>Manages the OAuth 2.0 sign-in flow with</size>\n<size:9>Microsoft Identity Platform. Requests and</size>\n<size:9>stores the authorization token used for</size>\n<size:9>calendar access and email redirect.</size>" as authHandler #1168BD
+ 
+        rectangle "**Notification Handler**\n<size:9>Schedules and manages push notifications</size>\n<size:9>and the notification bell badge count for</size>\n<size:9>upcoming events and personalized reminders.</size>" as notifHandler #1168BD
+    }
+ 
+    rectangle "**Local State / Cache**\n<size:9>Shared in-memory store for fetched events,</size>\n<size:9>organizations, calendar data, registrations,</size>\n<size:9>saved events, and profile. UI and Notification</size>\n<size:9>Handler read from this single source. Tracks</size>\n<size:9>last-synced timestamp shown on the Calendar</size>\n<size:9>screen.</size>" as localState #1168BD
+ 
+    together {
+        rectangle "**Calendar Client**\n<size:9>Requests the student's calendar using the</size>\n<size:9>token from Auth Handler. Supports periodic</size>\n<size:9>sync (shown as “Last synced” on-screen).</size>\n<size:9>Writes results to Local State / Cache.</size>" as calendarClient #1168BD
+ 
+        rectangle "**Backend API Client**\n<size:9>Requests approved, AI-organized events,</size>\n<size:9>announcements, and organization data from</size>\n<size:9>the team's own backend, plus the student's</size>\n<size:9>NotifiED profile. Handles search, filtering,</size>\n<size:9>event registration (RSVP), saved/bookmarked</size>\n<size:9>events, and profile create/update requests.</size>\n<size:9>Writes results to Local State / Cache.</size>" as backendClient #1168BD
+ 
+        rectangle "**Email Redirect Handler**\n<size:9>Opens the student's institutional email</size>\n<size:9>app or webmail using the authenticated</size>\n<size:9>account, triggered from the mail icon.</size>\n<size:9>Does not fetch or store email content</size>\n<size:9>inside NotifiED.</size>" as emailRedirect #1168BD
+    }
+}
+ 
+' ===== External Systems (bottom row) =====
+together {
+    rectangle "**Microsoft Identity Platform**\n<size:9>Authenticates students using their</size>\n<size:9>institutional Microsoft account. Issues</size>\n<size:9>authorization tokens, provides calendar data,</size>\n<size:9>and is the target of the email redirect.</size>" as msIdentity #999999
+ 
+    rectangle "**NotifiED Backend**\n<size:9>The team's own backend (Django + Supabase).</size>\n<size:9>Stores the AI Agent's organized events,</size>\n<size:9>announcements, and organization data, plus</size>\n<size:9>student registrations and profiles. Exposes</size>\n<size:9>this data to the mobile app.</size>" as notifiedBackend #999999
+ 
+    rectangle "**AI Agent** <<AI Actor>>\n<size:9>Works in two ways: it organizes approved</size>\n<size:9>event information for the system and also</size>\n<size:9>helps students inside the app by answering</size>\n<size:9>questions, summarizing events, and guiding</size>\n<size:9>them to the information they need.</size>" as aiAgent #D4A017
+ 
+    rectangle "**NotifiED Admin**\n<size:9>The organizational management system, built</size>\n<size:9>by the partner capstone team, where organizations</size>\n<size:9>submit events and announcements for review and</size>\n<size:9>approval. Pushes approved submissions onward</size>\n<size:9>as raw content.</size>" as backendService #999999
+}
+ 
+' ===== Relationships =====
+student -down-> uiLayer : "Views screens, signs in,\nasks the AI Agent"
+ 
+uiLayer -down-> authHandler : "Initiates sign-in"
+notifHandler -up-> uiLayer : "Surfaces notifications"
+uiLayer -down-> emailRedirect : "Taps mail icon"
+ 
+uiLayer -down-> localState : "Reads events, calendar,\norganizations, profile"
+notifHandler -down-> localState : "Reads upcoming event and\nschedule data for reminders"
+ 
+uiLayer -down-> aiAgent : "Sends questions / commands\nwith calendar context\n<size:8>[HTTPS]</size>"
+aiAgent -up-> uiLayer : "Returns answers, summaries,\nand navigation commands\n<size:8>[JSON / HTTPS]</size>"
+ 
+authHandler -down-> calendarClient : "Provides access token"
+authHandler -down-> backendClient : "Provides access token"
+authHandler -down-> emailRedirect : "Provides authenticated\naccount context"
+authHandler -left-> msIdentity : "Authenticates student\n<size:8>[OAuth 2.0 / HTTPS]</size>"
+ 
+calendarClient -down-> msIdentity : "Requests calendar data\n<size:8>[HTTPS]</size>"
+backendClient -down-> notifiedBackend : "Requests/updates events, orgs,\nregistrations, profile\n<size:8>[HTTPS]</size>"
+emailRedirect -down-> msIdentity : "Opens institutional email\n<size:8>[Deep link / HTTPS]</size>"
+ 
+backendService -left-> aiAgent : "Pushes approved event/\nannouncement submissions\n<size:8>[Webhook / HTTPS]</size>"
+aiAgent -left-> notifiedBackend : "Writes organized events/\nannouncements; reads them\nto answer student questions\n<size:8>[HTTPS]</size>"
+ 
+calendarClient -up-> localState : "Caches calendar"
+backendClient -up-> localState : "Caches events, orgs,\nregistrations, profile"
+ 
+@enduml

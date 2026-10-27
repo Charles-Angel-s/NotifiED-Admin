@@ -1,0 +1,86 @@
+@startuml Component_UILayer_Final
+title Component Diagram - UI / Presentation Layer (Version 6)
+ 
+skinparam backgroundColor #FFFFFF
+skinparam defaultTextAlignment center
+skinparam roundcorner 10
+skinparam shadowing false
+skinparam ranksep 40
+skinparam nodesep 25
+ 
+skinparam rectangle {
+    BorderColor #666666
+    FontColor #FFFFFF
+    FontSize 12
+}
+ 
+skinparam arrow {
+    Color #666666
+    FontColor #333333
+    FontSize 10
+}
+ 
+rectangle "**Student**\nInteracts with screens and\nnavigation controls." as student #08427B
+ 
+package "UI / Presentation Layer" {
+ 
+    rectangle "**Navigation Router**\nBottom navigation routes to the Dashboard,\nCalendar, Organizations, Events, and User\nAccount. The email icon opens the external\ninstitutional email system." as navRouter #1168BD
+ 
+    together {
+        rectangle "**Access Dashboard Screen**\nHandles View Calendar and View Notification\n(includes Interprets Data)." as dashboardScreen #1168BD
+ 
+        rectangle "**View Calendar Screen**\nHandles View Calendar (includes Retrieve\nCalendar and Retrieve Upcoming\nCampus Event)." as calendarScreen #1168BD
+    }
+ 
+    together {
+        rectangle "**Browse Organization Screen**\nHandles Filter Organization and View\nOrganization Details (includes\nInterprets Data)." as orgScreen #1168BD
+ 
+        rectangle "**Manage Events Screen**\nHandles Register for Event (includes Scan QR\nand Confirm Registration), View Registration\nStatus, and Browse Events (includes\nRetrieve Data)." as eventsScreen #1168BD
+ 
+        rectangle "**Manage User Account Screen**\nHandles Log In (includes Authenticates\nUser), Edit Profile (includes Retrieves\nProfile Data), and Log Out." as accountScreen #1168BD
+    }
+ 
+    rectangle "**Interprets Data**\nHandles Classify Data and Summarize\nData (both include Retrieve Data).\nSupplies interpreted results to the\nDashboard and Organization screens." as interpretData #1168BD
+}
+ 
+together {
+    rectangle "**Notification Handler**\nSupplies View\nNotification data." as notifHandler #999999
+ 
+    rectangle "**Local State / Cache**\nShared store for data retrieved\nfrom Calendar Client and\nWeb Team API Client." as localState #999999
+ 
+    rectangle "**Auth Handler**\nHandles Log In\nand Log Out." as authHandler #999999
+ 
+    rectangle "**AI Agent** <<AI Actor>>\n<size:9>Organizes approved event information</size>\n<size:9>and assists students by answering questions,</size>\n<size:9>summarizing events, and guiding them to</size>\n<size:9>relevant information.</size>" as aiAgent #D4A017
+ 
+    rectangle "**Institutional Email System**\n<<External System>>\nMicrosoft Outlook / Webmail\nNot managed by NotifiED." as institutionalEmail #777777
+}
+ 
+student -down-> navRouter : "Taps navigation bar / icons"
+ 
+navRouter -down-> dashboardScreen : "Access Dashboard"
+navRouter -down-> calendarScreen : "View Calendar"
+navRouter -down-> orgScreen : "Browse Organizations"
+navRouter -down-> eventsScreen : "Manage Events"
+navRouter -down-> accountScreen : "Manage User Account"
+ 
+navRouter -right-> institutionalEmail : "Opens external\nemail application"
+ 
+dashboardScreen -down-> notifHandler : "View Notification"
+dashboardScreen -down-> interpretData : "Interpret Data"
+dashboardScreen -down-> localState : "View Calendar"
+ 
+calendarScreen -down-> localState : "Retrieve Calendar,\nRetrieve Upcoming Campus Event"
+ 
+orgScreen -down-> interpretData : "Interpret Data"
+orgScreen -down-> localState : "Filter Organizations,\nView Organization Details"
+ 
+eventsScreen -down-> localState : "Browse Events, Register,\nView Registration Status"
+eventsScreen -down-> aiAgent : "Ask Question /\nSummarize Event"
+ 
+accountScreen -down-> localState : "Retrieve Profile Data"
+accountScreen -down-> authHandler : "Log In / Log Out"
+ 
+interpretData -down-> localState : "Retrieve Data"
+aiAgent -up-> interpretData : "Classify Data /\nSummarize Data"
+ 
+@enduml
