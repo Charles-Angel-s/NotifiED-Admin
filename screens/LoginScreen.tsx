@@ -16,12 +16,12 @@ const discovery = {
 };
 
 function isAuthorizedStudent(email: string): boolean {
-  return email.toLowerCase().endsWith('.edu.ph');
+  return email.toLowerCase().endsWith('student.apc.edu.ph');
 }
 
 export default function LoginScreen({ navigation }: any) {
-  const redirectUri = AuthSession.makeRedirectUri();
-  const IS_TESTING = true;
+const redirectUri = AuthSession.makeRedirectUri();
+const IS_TESTING = true;
 
   const [request, response, promptAsync] = AuthSession.useAuthRequest(
     {

@@ -1,5 +1,6 @@
 {
   "expo": {
+    "scheme": "notifiedapp",
     "name": "notified-app",
     "slug": "notified-app",
     "version": "1.0.0",
@@ -16,14 +17,21 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.catenkosteam.notifiedapp"
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-web-browser",
-      "expo-secure-store"
-    ]
+      "expo-secure-store",
+      "expo-status-bar"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "7249daab-bdf9-4262-be41-4fd2d19ccf05"
+      }
+    }
   }
 }
