@@ -147,7 +147,7 @@ export default function EventsScreen() {
     setActiveCarouselIndex(index);
   };
 
-  const carouselScrollRef = useRef<ScrollView>(null);
+  const carouselScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const autoAdvanceIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const clearAutoAdvance = useCallback(() => {

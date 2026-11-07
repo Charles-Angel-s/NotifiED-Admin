@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal } from 'react-native';
-import { markProfileCompleted, clearSession } from '../utils/auth';
+import { markProfileCompleted, clearSession, getSession } from '../utils/auth';
 import { supabase } from '../utils/supabase';
 
 type ProgramLevel = 'shs' | 'associate' | 'bachelor' | 'masters';
 
 const SCHOOLS: { label: string; value: string }[] = [
   { label: 'Senior High School', value: 'SHS' },
-  { label: 'School of Architecture', value: 'SARCH' },
+  { label: 'School of Architecture', value: 'SOAR' },
   { label: 'School of Computing and Information Technology', value: 'SOCIT' },
   { label: 'School of Engineering', value: 'SOE' },
   { label: 'School of Management', value: 'SOM' },
@@ -18,7 +18,7 @@ const SCHOOLS: { label: string; value: string }[] = [
 const PROGRAMS: { label: string; value: string; level: ProgramLevel; school: string }[] = [
   { label: 'Senior High School', value: 'SHS', level: 'shs', school: 'SHS' },
 
-  { label: 'Bachelor of Science in Architecture', value: 'BSARCH', level: 'bachelor', school: 'SARCH' },
+  { label: 'Bachelor of Science in Architecture', value: 'BSARCH', level: 'bachelor', school: 'SOAR' },
 
   { label: 'Bachelor of Science in Computer Science', value: 'BSCS', level: 'bachelor', school: 'SOCIT' },
   { label: 'Bachelor of Science in Information Technology', value: 'BSIT', level: 'bachelor', school: 'SOCIT' },
@@ -83,11 +83,22 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
 
   useEffect(() => {
    supabase
-     .from('organization')
-     .select('organization_id,name,category,school')
+     .from('organizations')
+     .select('id, name, organization_categories(name), schools(code)')
+     .eq('status', 'active')
      .then(({ data }) => {
-       if (data) setOrganizations(data as OrganizationRow[]);
-       });
+       if (!data) return;
+       // Related rows come back nested; flatten them into the shape this screen uses.
+       const one = (x: any) => (Array.isArray(x) ? x[0] : x);
+       setOrganizations(
+         (data as any[]).map((o) => ({
+           organization_id: o.id,
+           name: o.name,
+           category: one(o.organization_categories)?.name ?? null,
+           school: one(o.schools)?.code ?? null,
+         }))
+       );
+     });
   }, []);
 
   // Step 1 fields
@@ -137,15 +148,39 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
   };
 
   const handleFinish = async () => {
+    // The student row is keyed by the Supabase user id (see studentProfileExists in utils/auth.ts).
+    const session = await getSession();
+    if (!session) {
+      Alert.alert('Session expired', 'Please log in again.');
+      return;
+    }
+
+    const studentEmail = session.email || email;
+    if (!studentEmail.includes('@')) {
+      Alert.alert('Error', 'Could not read your email address. Please log out and sign in again.');
+      return;
+    }
+
+    // The table stores the program as a numeric id, so look it up from the program code (e.g. BSIT).
+    const { data: programRow, error: programError } = await supabase
+      .from('programs')
+      .select('id')
+      .eq('code', program)
+      .maybeSingle();
+    if (programError || !programRow) {
+      console.warn('Program lookup failed:', programError?.message);
+      Alert.alert('Error', 'Could not find your program. Please try again.');
+      return;
+    }
+
     const { error } = await supabase.from('student').insert({
-      ms_account_id: email,
-      name: buildFullName(firstName, middleName, lastName),
+      id: session.userId,
+      email: studentEmail,
+      full_name: buildFullName(firstName, middleName, lastName),
       student_number: studentId,
-      school,
-      program,
-      year_level: yearLevel,
+      program_id: programRow.id,
+      year_level: yearLevel ? Number(yearLevel) : null, // master's students have none
       section,
-      preferred_organizations: selectedOrgs,
     });
 
     if (error) {
@@ -159,6 +194,17 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
         Alert.alert('Error', 'Could not save your profile. Please try again.');
       }
       return;
+    }
+
+    // Followed organizations live in their own table. A failure here shouldn't block finishing setup.
+    if (selectedOrgs.length > 0) {
+      const follows = organizations
+        .filter((o) => selectedOrgs.includes(o.name))
+        .map((o) => ({ student_id: session.userId, organization_id: o.organization_id }));
+      if (follows.length > 0) {
+        const { error: followError } = await supabase.from('student_followed_organizations').insert(follows);
+        if (followError) console.warn('Could not save followed organizations:', followError.message);
+      }
     }
 
     await markProfileCompleted();

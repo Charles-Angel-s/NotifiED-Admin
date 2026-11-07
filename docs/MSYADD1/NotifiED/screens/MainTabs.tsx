@@ -3,7 +3,9 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Text } from 'react-native';
 import DashboardScreen from './DashboardScreen';
 import EventsScreen from './EventsScreen';
+import CalendarScreen from './CalendarScreen';
 import ProfileScreen from './ProfileScreen';
+import { colors } from '../theme';
 
 const Tab = createBottomTabNavigator();
 
@@ -16,9 +18,10 @@ export default function MainTabs() {
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
-        tabBarStyle: { backgroundColor: '#1E293B', borderTopColor: '#374151' },
-        tabBarActiveTintColor: '#FFC107',
-        tabBarInactiveTintColor: '#6B7280',
+        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textMuted,
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       }}
     >
       <Tab.Screen
@@ -32,10 +35,15 @@ export default function MainTabs() {
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="📅" focused={focused} /> }}
       />
       <Tab.Screen
-         name="Profile"
-         component={ProfileScreen}
-         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="👤" focused={focused} /> }}
-       />
+        name="Calendar"
+        component={CalendarScreen}
+        options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="🗓️" focused={focused} /> }}
+      />
+      <Tab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="👤" focused={focused} /> }}
+      />
     </Tab.Navigator>
   );
 }
