@@ -1,66 +1,23 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal } from 'react-native';
-import { markProfileCompleted, clearSession } from '../utils/auth';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator, Alert, Animated, Easing, Keyboard, KeyboardAvoidingView, Platform,
+  ScrollView, StyleSheet, Text, View,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { signOutEverywhere } from '../utils/auth';
 import { supabase } from '../utils/supabase';
+import {
+  fetchOrganizations, fetchSchoolsAndPrograms, yearLevelOptionsFor,
+  type Org, type Program, type School,
+} from '../utils/catalog';
+import AcademicFields, { type AcademicValue } from '../components/AcademicFields';
+import OrgFollowPicker from '../components/OrgFollowPicker';
+import { TextField } from '../components/FormFields';
+import { FadeInUp, PressableScale } from '../components/motion';
+import { colors, radius, shadow, spacing } from '../theme';
 
-type ProgramLevel = 'shs' | 'associate' | 'bachelor' | 'masters';
-
-const SCHOOLS: { label: string; value: string }[] = [
-  { label: 'Senior High School', value: 'SHS' },
-  { label: 'School of Architecture', value: 'SARCH' },
-  { label: 'School of Computing and Information Technology', value: 'SOCIT' },
-  { label: 'School of Engineering', value: 'SOE' },
-  { label: 'School of Management', value: 'SOM' },
-  { label: 'School of Multimedia and Arts', value: 'SOMA' },
-  { label: 'Graduate School', value: 'GS' },
-];
-
-const PROGRAMS: { label: string; value: string; level: ProgramLevel; school: string }[] = [
-  { label: 'Senior High School', value: 'SHS', level: 'shs', school: 'SHS' },
-
-  { label: 'Bachelor of Science in Architecture', value: 'BSARCH', level: 'bachelor', school: 'SARCH' },
-
-  { label: 'Bachelor of Science in Computer Science', value: 'BSCS', level: 'bachelor', school: 'SOCIT' },
-  { label: 'Bachelor of Science in Information Technology', value: 'BSIT', level: 'bachelor', school: 'SOCIT' },
-  { label: 'Associate in Computer Technology', value: 'ACT', level: 'associate', school: 'SOCIT' },
-
-  { label: 'Bachelor of Science in Civil Engineering', value: 'BSCE', level: 'bachelor', school: 'SOE' },
-  { label: 'Bachelor of Science in Computer Engineering', value: 'BSCOE', level: 'bachelor', school: 'SOE' },
-
-  { label: 'Bachelor of Science in Accountancy', value: 'BSA', level: 'bachelor', school: 'SOM' },
-  { label: 'Bachelor of Science in Business Administration major in Business Analytics', value: 'BSBA-BA', level: 'bachelor', school: 'SOM' },
-  { label: 'Bachelor of Science in Business Administration major in Digital Marketing', value: 'BSBA-DM', level: 'bachelor', school: 'SOM' },
-  { label: 'Bachelor of Science in Business Administration major in Financial Management', value: 'BSBA-FM', level: 'bachelor', school: 'SOM' },
-  { label: 'Bachelor of Science in Tourism Management', value: 'BSTM', level: 'bachelor', school: 'SOM' },
-
-  { label: 'Bachelor of Arts in Psychology', value: 'ABPSYCH', level: 'bachelor', school: 'SOMA' },
-  { label: 'Bachelor of Multimedia Arts', value: 'BMMA', level: 'bachelor', school: 'SOMA' },
-
-  { label: 'Master in Management', value: 'MM', level: 'masters', school: 'GS' },
-  { label: 'Master in Information Systems', value: 'MIS', level: 'masters', school: 'GS' },
-  { label: 'Master in Information Technology', value: 'MIT', level: 'masters', school: 'GS' },
-  { label: 'Master of Engineering major in Computer Engineering', value: 'MECOE', level: 'masters', school: 'GS' },
-  { label: 'Master in Game Design', value: 'MGD', level: 'masters', school: 'GS' },
-  { label: 'Master of Science in Computer Science', value: 'MSCS', level: 'masters', school: 'GS' },
-];
-
-const YEAR_LEVELS_BY_PROGRAM_LEVEL: Record<ProgramLevel, { label: string; value: string }[]> = {
-  shs: [
-    { label: 'Grade 11', value: '11' },
-    { label: 'Grade 12', value: '12' },
-  ],
-  associate: [
-    { label: '1st Year', value: '1' },
-    { label: '2nd Year', value: '2' },
-  ],
-  bachelor: [
-    { label: '1st Year', value: '1' },
-    { label: '2nd Year', value: '2' },
-    { label: '3rd Year', value: '3' },
-    { label: '4th Year', value: '4' },
-  ],
-  masters: [],
-};
+const STEP_LABELS = ['Your Information', 'Preferences', 'Done'];
 
 const formatStudentId = (raw: string) => {
   const digits = raw.replace(/\D/g, '').slice(0, 10);
@@ -68,431 +25,541 @@ const formatStudentId = (raw: string) => {
   return `${digits.slice(0, 4)}-${digits.slice(4)}`;
 };
 
-const buildFullName = (firstName: string, middleName: string, lastName: string) => {
-  const parts = [firstName.trim(), middleName.trim(), lastName.trim()].filter(Boolean);
-  return parts.join(' ');
-};
+const buildFullName = (first: string, middle: string, last: string) =>
+  [first.trim(), middle.trim(), last.trim()].filter(Boolean).join(' ');
 
-type OrganizationRow = { organization_id: string; name: string; category: string | null; school: string | null };
+// ---------------------------------------------------------------------------
+// Decorative / motion pieces
+// ---------------------------------------------------------------------------
 
-export default function ProfileSetupScreen({ navigation, route }: any) {
-  const email = route?.params?.email ?? 'Unknown account';
-  const [step, setStep] = useState(1);
-
-  const [organizations, setOrganizations] = useState<OrganizationRow[]>([]);
+// A soft circle that drifts up and down forever (hero decoration).
+function FloatingBlob({ size, color, style, delay = 0 }: { size: number; color: string; style: object; delay?: number }) {
+  const drift = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-   supabase
-     .from('organization')
-     .select('organization_id,name,category,school')
-     .then(({ data }) => {
-       if (data) setOrganizations(data as OrganizationRow[]);
-       });
-  }, []);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(drift, { toValue: 1, duration: 3200, delay, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(drift, { toValue: 0, duration: 3200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [drift, delay]);
 
-  // Step 1 fields
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        { position: 'absolute', width: size, height: size, borderRadius: size / 2, backgroundColor: color },
+        style,
+        { transform: [{ translateY: drift.interpolate({ inputRange: [0, 1], outputRange: [0, 14] }) }] },
+      ]}
+    />
+  );
+}
+
+function StepDot({ index, step }: { index: number; step: number }) {
+  const active = step >= index;
+  const done = step > index;
+  const scale = useRef(new Animated.Value(active ? 1 : 0.85)).current;
+
+  useEffect(() => {
+    Animated.spring(scale, { toValue: active ? 1 : 0.85, friction: 5, useNativeDriver: true }).start();
+  }, [active, scale]);
+
+  return (
+    <Animated.View style={[styles.dot, active && styles.dotActive, { transform: [{ scale }] }]}>
+      <Text style={[styles.dotText, active && styles.dotTextActive]}>{done ? '✓' : index}</Text>
+    </Animated.View>
+  );
+}
+
+function StepLine({ filled }: { filled: boolean }) {
+  const fill = useRef(new Animated.Value(filled ? 1 : 0)).current;
+
+  useEffect(() => {
+    Animated.timing(fill, {
+      toValue: filled ? 1 : 0,
+      duration: 380,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [filled, fill]);
+
+  return (
+    <View style={styles.line}>
+      <Animated.View
+        style={[styles.lineFill, { width: fill.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]}
+      />
+    </View>
+  );
+}
+
+function StepIndicator({ step }: { step: number }) {
+  return (
+    <View>
+      <View style={styles.stepRow}>
+        <StepDot index={1} step={step} />
+        <StepLine filled={step >= 2} />
+        <StepDot index={2} step={step} />
+        <StepLine filled={step >= 3} />
+        <StepDot index={3} step={step} />
+      </View>
+      <View style={styles.stepLabels}>
+        {STEP_LABELS.map((label, i) => (
+          <Text key={label} style={[styles.stepLabel, step === i + 1 && styles.stepLabelActive]}>
+            {label}
+          </Text>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+// A sparkle that floats up and fades, looping (success screen).
+function Sparkle({ left, delay }: { left: number; delay: number }) {
+  const t = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.timing(t, { toValue: 1, duration: 2200, delay, easing: Easing.out(Easing.quad), useNativeDriver: true })
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [t, delay]);
+
+  return (
+    <Animated.Text
+      style={{
+        position: 'absolute',
+        left,
+        bottom: 20,
+        fontSize: 18,
+        opacity: t.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 1, 0] }),
+        transform: [{ translateY: t.interpolate({ inputRange: [0, 1], outputRange: [0, -70] }) }],
+      }}
+    >
+      ✨
+    </Animated.Text>
+  );
+}
+
+function SuccessBadge() {
+  const scale = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.spring(scale, { toValue: 1, friction: 4, tension: 60, useNativeDriver: true }).start();
+  }, [scale]);
+
+  return (
+    <View style={styles.successWrap}>
+      <Sparkle left={30} delay={0} />
+      <Sparkle left={120} delay={500} />
+      <Sparkle left={210} delay={1000} />
+      <Animated.View style={[styles.successCircle, { transform: [{ scale }] }]}>
+        <Text style={styles.successCheck}>✓</Text>
+      </Animated.View>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Screen
+// ---------------------------------------------------------------------------
+
+export default function ProfileSetupScreen({ navigation, route }: any) {
+  const insets = useSafeAreaInsets();
+  const emailParam: string = route?.params?.email ?? '';
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [saving, setSaving] = useState(false);
+
+  // Data from the database
+  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [schools, setSchools] = useState<School[]>([]);
+  const [programs, setPrograms] = useState<Program[]>([]);
+  const [organizations, setOrganizations] = useState<Org[]>([]);
+
+  // Step 1
   const [firstName, setFirstName] = useState('');
   const [middleName, setMiddleName] = useState('');
   const [lastName, setLastName] = useState('');
   const [studentId, setStudentId] = useState('');
-  const [school, setSchool] = useState('');
-  const [program, setProgram] = useState('');
-  const [yearLevel, setYearLevel] = useState('');
-  const [section, setSection] = useState('');
+  const [academic, setAcademic] = useState<AcademicValue>({
+    schoolId: null,
+    programId: null,
+    yearLevel: '',
+    section: '',
+  });
 
-  // Step 2 fields
-  const [activeCategory, setActiveCategory] = useState<string | null>(null);
-  const [selectedOrgs, setSelectedOrgs] = useState<string[]>([]);
+  // Step 2
+  const [selectedOrgIds, setSelectedOrgIds] = useState<string[]>([]);
 
-  const [activePicker, setActivePicker] = useState<'school' | 'program' | 'yearLevel' | null>(null);
+  const loadCatalog = useCallback(async () => {
+    setCatalogState('loading');
+    try {
+      const [catalog, orgs] = await Promise.all([
+        fetchSchoolsAndPrograms(),
+        fetchOrganizations().catch(() => [] as Org[]), // no organizations is fine
+      ]);
+      setSchools(catalog.schools);
+      setPrograms(catalog.programs);
+      setOrganizations(orgs);
+      setCatalogState('ready');
+    } catch (err) {
+      console.error(err);
+      setCatalogState('error');
+    }
+  }, []);
 
-  const programsInSchool = school ? PROGRAMS.filter((p) => p.school === school) : [];
-  const selectedProgramLevel = PROGRAMS.find((p) => p.value === program)?.level;
-  const yearLevelOptions = selectedProgramLevel ? YEAR_LEVELS_BY_PROGRAM_LEVEL[selectedProgramLevel] : [];
-  const requiresYearLevel = selectedProgramLevel ? selectedProgramLevel !== 'masters' : true;
+  useEffect(() => {
+    loadCatalog();
+  }, [loadCatalog]);
 
-  const orgCategories = useMemo(() => {
-   const grouped: Record<string, string[]> = {};
-   organizations.forEach((o) => {
-     const cat = o.category ?? 'Other';
-     if (!grouped[cat]) grouped[cat] = [];
-     grouped[cat].push(o.name);
-   });
-   return grouped;
- }, [organizations]);
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }, [step]);
 
- const suggestedOrgNames = useMemo(
-   () => new Set(organizations.filter((o) => o.school && o.school === school).map((o) => o.name)),
-   [organizations, school]
- );
-
-  const canContinueStep1 = Boolean(
-    firstName.trim() && lastName.trim() && studentId && school && program && (!requiresYearLevel || yearLevel) && section
+  const yearOptions = yearLevelOptionsFor(programs, academic.programId);
+  const canContinue = Boolean(
+    firstName.trim() &&
+      lastName.trim() &&
+      studentId &&
+      academic.schoolId !== null &&
+      academic.programId !== null &&
+      (yearOptions.length === 0 || academic.yearLevel) &&
+      academic.section.trim()
   );
 
-  const toggleOrg = (org: string) => {
-    setSelectedOrgs((prev) =>
-      prev.includes(org) ? prev.filter((o) => o !== org) : [...prev, org]
-    );
-  };
+  const toggleOrg = (id: string) =>
+    setSelectedOrgIds((prev) => (prev.includes(id) ? prev.filter((o) => o !== id) : [...prev, id]));
 
   const handleFinish = async () => {
-    const { error } = await supabase.from('student').insert({
-      ms_account_id: email,
-      name: buildFullName(firstName, middleName, lastName),
-      student_number: studentId,
-      school,
-      program,
-      year_level: yearLevel,
-      section,
-      preferred_organizations: selectedOrgs,
-    });
-
-    if (error) {
-      console.error('Supabase insert error:', error);
-      if (error.code === '23505') {
-        Alert.alert(
-          'Student ID already registered',
-          'This Student ID is already linked to another account. Double-check your ID or contact the SAO if you believe this is an error.'
-        );
-      } else {
-        Alert.alert('Error', 'Could not save your profile. Please try again.');
+    if (saving || academic.programId === null) return;
+    Keyboard.dismiss();
+    setSaving(true);
+    try {
+      const { data: userData } = await supabase.auth.getUser();
+      const user = userData.user;
+      if (!user) {
+        Alert.alert('Session expired', 'Please log in again.');
+        return;
       }
-      return;
+      const accountEmail = user.email ?? emailParam;
+      if (!accountEmail) {
+        Alert.alert('Could not read your email address', 'Please log out and sign in again.');
+        return;
+      }
+
+      const { error } = await supabase.from('student').insert({
+        id: user.id,
+        email: accountEmail,
+        full_name: buildFullName(firstName, middleName, lastName),
+        student_number: studentId,
+        program_id: academic.programId,
+        year_level: academic.yearLevel ? Number(academic.yearLevel) : null,
+        section: academic.section.trim(),
+      });
+
+      if (error) {
+        console.error('Supabase insert error:', error);
+        if (error.code === '23505' && error.message.includes('student_number')) {
+          Alert.alert(
+            'Student ID already registered',
+            'This Student ID is already linked to another account. Double-check your ID or contact the SAO if you believe this is an error.'
+          );
+          return;
+        }
+        // A profile for this account already exists: carry on as if it just saved.
+        if (!(error.code === '23505' && error.message.includes('student_pkey'))) {
+          Alert.alert('Error', 'Could not save your profile. Please try again.');
+          return;
+        }
+      }
+
+      if (selectedOrgIds.length > 0) {
+        const { error: followError } = await supabase.from('student_followed_organizations').upsert(
+          selectedOrgIds.map((organization_id) => ({ student_id: user.id, organization_id })),
+          { onConflict: 'student_id,organization_id', ignoreDuplicates: true }
+        );
+        if (followError) console.warn('Could not save followed organizations:', followError);
+      }
+
+      setStep(3);
+    } catch (err) {
+      console.error(err);
+      Alert.alert('Error', 'Could not save your profile. Please try again.');
+    } finally {
+      setSaving(false);
     }
-
-    await markProfileCompleted();
-    navigation.reset({ index: 0, routes: [{ name: 'Dashboard' }] });
   };
 
-  const handleLogout = async () => {
-    await clearSession();
-    navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
-  };
+  const goHome = () => navigation.reset({ index: 0, routes: [{ name: 'Dashboard' }] });
+
+  const heading =
+    step === 1 ? "Let's set up your profile!" : step === 2 ? 'What are you into?' : "You're all set!";
+  const subheading =
+    step === 1
+      ? 'Tell us a little about yourself so we can personalize your NotifiED experience.'
+      : step === 2
+      ? 'Pick a few categories, then tap the organizations you want to hear from.'
+      : `Welcome to NotifiED, ${firstName.trim() || 'student'}!`;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ padding: 24 }}>
-      <Text style={styles.brand}>Notifi<Text style={styles.brandAccent}>ED</Text></Text>
-      <Text style={styles.heading}>
-        {step === 1 ? "Let's set up your profile!" : "What are you into?"}
-      </Text>
-      <Text style={styles.subheading}>
-        {step === 1
-          ? 'Tell us a little about yourself so we can personalize your NotifiED experience.'
-          : 'Pick a few categories, then tap the organizations you want to hear from.'}
-      </Text>
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <StatusBar style="light" />
+      <ScrollView
+        ref={scrollRef}
+        style={styles.flex}
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Hero */}
+        <View style={[styles.hero, { paddingTop: insets.top + spacing.lg }]}>
+          <FloatingBlob size={170} color="rgba(242,201,76,0.14)" style={{ top: -50, right: -40 }} />
+          <FloatingBlob size={110} color="rgba(255,255,255,0.07)" style={{ bottom: 40, left: -30 }} delay={900} />
 
-      <View style={styles.stepper}>
-        <View style={[styles.stepCircle, step >= 1 && styles.stepActive]}><Text style={styles.stepNum}>1</Text></View>
-        <View style={styles.stepLine} />
-        <View style={[styles.stepCircle, step >= 2 && styles.stepActive]}><Text style={styles.stepNum}>2</Text></View>
-        <View style={styles.stepLine} />
-        <View style={styles.stepCircle}><Text style={styles.stepNum}>3</Text></View>
-      </View>
-      <View style={styles.stepLabels}>
-        <Text style={step === 1 ? styles.stepLabelActive : styles.stepLabelDone}>Your Information</Text>
-        <Text style={step === 2 ? styles.stepLabelActive : styles.stepLabel}>Preferences</Text>
-        <Text style={styles.stepLabel}>Done</Text>
-      </View>
-
-      {step === 1 && (
-        <>
-          <Text style={styles.label}>First Name</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Enter your first name"
-            placeholderTextColor="#6B7280"
-            value={firstName}
-            onChangeText={setFirstName}
-          />
-
-          <Text style={styles.label}>Middle Name <Text style={styles.optionalLabel}>(optional)</Text></Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Enter your middle name"
-            placeholderTextColor="#6B7280"
-            value={middleName}
-            onChangeText={setMiddleName}
-          />
-
-          <Text style={styles.label}>Last Name</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Enter your last name"
-            placeholderTextColor="#6B7280"
-            value={lastName}
-            onChangeText={setLastName}
-          />
-
-          <Text style={styles.label}>Student ID</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="e.g. 2020-100000"
-            placeholderTextColor="#6B7280"
-            value={studentId}
-            onChangeText={(text) => setStudentId(formatStudentId(text))}
-            keyboardType="number-pad"
-            maxLength={11}
-          />
-
-          <Text style={styles.label}>School</Text>
-          <TouchableOpacity style={styles.selectField} onPress={() => setActivePicker('school')}>
-            <Text style={school ? styles.selectValue : styles.selectPlaceholder} numberOfLines={2}>
-              {school ? SCHOOLS.find((s) => s.value === school)?.label : 'Select your school'}
+          <FadeInUp distance={8}>
+            <Text style={styles.brand}>
+              Notifi<Text style={styles.brandAccent}>ED</Text>
             </Text>
-            <Text style={styles.selectChevron}>▾</Text>
-          </TouchableOpacity>
+          </FadeInUp>
 
-          <Text style={styles.label}>Program</Text>
-          <TouchableOpacity
-            style={[styles.selectField, !school && styles.selectFieldDisabled]}
-            disabled={!school}
-            onPress={() => setActivePicker('program')}
-          >
-            <Text
-              style={program ? styles.selectValue : styles.selectPlaceholder}
-              numberOfLines={2}
-            >
-              {program
-                ? PROGRAMS.find((p) => p.value === program)?.label
-                : school
-                ? 'Select your program'
-                : 'Select a school first'}
-            </Text>
-            <Text style={styles.selectChevron}>▾</Text>
-          </TouchableOpacity>
+          <FadeInUp key={`hero-${step}`} delay={80} style={styles.heroText}>
+            <Text style={styles.heading}>{heading}</Text>
+            <Text style={styles.subheading}>{subheading}</Text>
+          </FadeInUp>
 
-          {requiresYearLevel && program && (
-            <>
-              <Text style={styles.label}>Year Level</Text>
-              <TouchableOpacity style={styles.selectField} onPress={() => setActivePicker('yearLevel')}>
-                <Text style={yearLevel ? styles.selectValue : styles.selectPlaceholder}>
-                  {yearLevel ? yearLevelOptions.find((y) => y.value === yearLevel)?.label : 'Select your year level'}
-                </Text>
-                <Text style={styles.selectChevron}>▾</Text>
-              </TouchableOpacity>
-            </>
-          )}
+          <StepIndicator step={step} />
+        </View>
 
-          <Text style={styles.label}>Section</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="e.g. IT242"
-            placeholderTextColor="#6B7280"
-            value={section}
-            onChangeText={setSection}
-            autoCapitalize="characters"
-          />
-
-          <View style={styles.infoBox}>
-            <Text style={styles.infoTitle}>🛡 Your information is safe</Text>
-            <Text style={styles.infoText}>
-              We only use your information to personalize your experience and will never share it.
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            style={[styles.continueButton, !canContinueStep1 && { opacity: 0.5 }]}
-            disabled={!canContinueStep1}
-            onPress={() => setStep(2)}
-          >
-            <Text style={styles.continueText}>Continue →</Text>
-          </TouchableOpacity>
-        </>
-      )}
-
-      {step === 2 && (
-        <>
-          <View style={styles.chipRow}>
-            {Object.keys(orgCategories).map((cat) => (
-              <TouchableOpacity
-                key={cat}
-                style={[styles.genreChip, activeCategory === cat && styles.genreChipActive]}
-                onPress={() => setActiveCategory(activeCategory === cat ? null : cat)}
-              >
-                <Text style={[styles.genreChipText, activeCategory === cat && styles.genreChipTextActive]}>
-                  {cat}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {activeCategory && (
-            <View style={styles.orgSection}>
-              <Text style={styles.orgSectionTitle}>{activeCategory} Organizations</Text>
-              {suggestedOrgNames.size > 0 && (
-                <Text style={styles.suggestedHint}>⭐ Suggested based on your school</Text>
-              )}
-              <View style={styles.chipRow}>
-                {orgCategories[activeCategory].map((org) => {
-                  const selected = selectedOrgs.includes(org);
-                  const suggested = suggestedOrgNames.has(org);
-                  return (
-                    <TouchableOpacity
-                      key={org}
-                      style={[styles.orgChip, selected && styles.orgChipSelected]}
-                      onPress={() => toggleOrg(org)}
-                    >
-                      <Text style={[styles.orgChipText, selected && styles.orgChipTextSelected]}>
-                        {selected ? '✓ ' : suggested ? '⭐ ' : ''}{org}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+        {/* Card */}
+        <View style={styles.card}>
+          {catalogState === 'loading' && (
+            <View style={styles.stateBox}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={styles.stateText}>Loading schools and programs…</Text>
             </View>
           )}
 
-          {selectedOrgs.length > 0 && (
-            <Text style={styles.selectedCount}>
-              {selectedOrgs.length} organization{selectedOrgs.length !== 1 ? 's' : ''} selected
-            </Text>
+          {catalogState === 'error' && (
+            <View style={styles.stateBox}>
+              <Text style={styles.stateEmoji}>📡</Text>
+              <Text style={styles.stateTitle}>Couldn't load the form</Text>
+              <Text style={styles.stateText}>Check your connection and try again.</Text>
+              <PressableScale onPress={loadCatalog} style={[styles.primaryButton, styles.retryButton]}>
+                <Text style={styles.primaryText}>Try again</Text>
+              </PressableScale>
+            </View>
           )}
 
-          <TouchableOpacity style={styles.continueButton} onPress={handleFinish}>
-            <Text style={styles.continueText}>Finish →</Text>
-          </TouchableOpacity>
+          {catalogState === 'ready' && step === 1 && (
+            <View key="step-1">
+              <FadeInUp delay={0}>
+                <TextField label="First Name" placeholder="Enter your first name" value={firstName}
+                  onChangeText={setFirstName} autoCapitalize="words" />
+              </FadeInUp>
+              <FadeInUp delay={60} style={styles.group}>
+                <TextField label="Middle Name" optional placeholder="Enter your middle name" value={middleName}
+                  onChangeText={setMiddleName} autoCapitalize="words" />
+              </FadeInUp>
+              <FadeInUp delay={120} style={styles.group}>
+                <TextField label="Last Name" placeholder="Enter your last name" value={lastName}
+                  onChangeText={setLastName} autoCapitalize="words" />
+              </FadeInUp>
+              <FadeInUp delay={180} style={styles.group}>
+                <TextField label="Student ID" placeholder="e.g. 2020-100000" value={studentId}
+                  onChangeText={(text) => setStudentId(formatStudentId(text))}
+                  keyboardType="number-pad" maxLength={11} />
+              </FadeInUp>
+              <FadeInUp delay={240}>
+                <AcademicFields schools={schools} programs={programs} value={academic} onChange={setAcademic} />
+              </FadeInUp>
 
-          <TouchableOpacity style={styles.backButton} onPress={() => setStep(1)}>
-            <Text style={styles.backText}>← Back</Text>
-          </TouchableOpacity>
-        </>
-      )}
+              <FadeInUp delay={300} style={styles.infoBox}>
+                <Text style={styles.infoTitle}>🛡 Your information is safe</Text>
+                <Text style={styles.infoText}>
+                  We only use your information to personalize your experience and will never share it.
+                </Text>
+              </FadeInUp>
 
-      <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-        <Text style={styles.logoutText}>Log out</Text>
-      </TouchableOpacity>
+              <FadeInUp delay={360}>
+                <PressableScale
+                  disabled={!canContinue}
+                  onPress={() => setStep(2)}
+                  style={[styles.primaryButton, !canContinue && styles.buttonDisabled]}
+                >
+                  <Text style={styles.primaryText}>Continue →</Text>
+                </PressableScale>
+              </FadeInUp>
+            </View>
+          )}
 
-      <Modal
-        visible={activePicker !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActivePicker(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setActivePicker(null)}
-          />
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>
-              {activePicker === 'school'
-                ? 'Select your school'
-                : activePicker === 'program'
-                ? 'Select your program'
-                : 'Select your year level'}
-            </Text>
-            <ScrollView style={styles.modalList}>
-              {(activePicker === 'school'
-                ? SCHOOLS
-                : activePicker === 'program'
-                ? programsInSchool
-                : yearLevelOptions
-              ).map((item) => {
-                const isSelected =
-                  activePicker === 'school'
-                    ? item.value === school
-                    : activePicker === 'program'
-                    ? item.value === program
-                    : item.value === yearLevel;
-                return (
-                  <TouchableOpacity
-                    key={item.value}
-                    style={[styles.modalItem, isSelected && styles.modalItemSelected]}
-                    onPress={() => {
-                      if (activePicker === 'school') {
-                        setSchool(item.value);
-                        setProgram('');
-                        setYearLevel('');
-                      } else if (activePicker === 'program') {
-                        setProgram(item.value);
-                        setYearLevel('');
-                      } else {
-                        setYearLevel(item.value);
-                      }
-                      setActivePicker(null);
-                    }}
-                  >
-                    <Text style={[styles.modalItemText, isSelected && styles.modalItemTextSelected]}>
-                      {item.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
+          {catalogState === 'ready' && step === 2 && (
+            <View key="step-2">
+              <FadeInUp>
+                <Text style={styles.cardTitle}>Follow organizations</Text>
+                <Text style={styles.cardHint}>Optional. You can change this later from your profile.</Text>
+              </FadeInUp>
+
+              <FadeInUp delay={80} style={styles.group}>
+                <OrgFollowPicker
+                  organizations={organizations}
+                  selectedIds={selectedOrgIds}
+                  onToggle={toggleOrg}
+                  suggestedSchoolId={academic.schoolId}
+                />
+              </FadeInUp>
+
+              <FadeInUp delay={160} style={styles.group}>
+                <PressableScale
+                  disabled={saving}
+                  onPress={handleFinish}
+                  style={[styles.primaryButton, saving && styles.buttonDisabled]}
+                >
+                  {saving ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.primaryText}>Finish →</Text>}
+                </PressableScale>
+                <PressableScale disabled={saving} onPress={() => setStep(1)} style={styles.backButton}>
+                  <Text style={styles.backText}>← Back</Text>
+                </PressableScale>
+              </FadeInUp>
+            </View>
+          )}
+
+          {step === 3 && (
+            <View key="step-3" style={styles.doneBox}>
+              <SuccessBadge />
+              <FadeInUp delay={300}>
+                <Text style={styles.doneTitle}>Profile saved</Text>
+                <Text style={styles.doneText}>
+                  Your campus events and organizations are ready for you.
+                </Text>
+              </FadeInUp>
+              <FadeInUp delay={450} style={styles.doneButtonWrap}>
+                <PressableScale onPress={goHome} style={styles.primaryButton}>
+                  <Text style={styles.primaryText}>Let's go →</Text>
+                </PressableScale>
+              </FadeInUp>
+            </View>
+          )}
         </View>
-      </Modal>
-    </ScrollView>
+
+        {step !== 3 && (
+          <PressableScale onPress={() => signOutEverywhere()} style={styles.logoutButton}>
+            <Text style={styles.logoutText}>Log out</Text>
+          </PressableScale>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0F1729' },
-  brand: { color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 16 },
-  brandAccent: { color: '#FFC107' },
-  heading: { color: '#fff', fontSize: 24, fontWeight: 'bold', marginBottom: 8 },
-  subheading: { color: '#9CA3AF', fontSize: 14, marginBottom: 24 },
-  stepper: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  stepCircle: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#374151', justifyContent: 'center', alignItems: 'center' },
-  stepActive: { backgroundColor: '#FFC107' },
-  stepNum: { color: '#fff', fontWeight: '600', fontSize: 13 },
-  stepLine: { flex: 1, height: 2, backgroundColor: '#374151', marginHorizontal: 4 },
-  stepLabels: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 },
-  stepLabelActive: { color: '#FFC107', fontSize: 12, fontWeight: '600' },
-  stepLabelDone: { color: '#9CA3AF', fontSize: 12 },
-  stepLabel: { color: '#6B7280', fontSize: 12 },
-  label: { color: '#fff', fontSize: 13, marginBottom: 6, marginTop: 12 },
-  optionalLabel: { color: '#6B7280', fontSize: 11, fontWeight: '400' },
-  input: { backgroundColor: '#1E293B', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, color: '#fff' },
-  selectField: {
-    backgroundColor: '#1E293B',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    flexDirection: 'row',
+  flex: { flex: 1, backgroundColor: colors.background },
+  scroll: { paddingBottom: spacing.xxl },
+
+  hero: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.xl,
+    paddingBottom: 64,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    overflow: 'hidden',
+  },
+  brand: { color: colors.onPrimary, fontSize: 20, fontWeight: '800', marginBottom: spacing.lg },
+  brandAccent: { color: colors.accent },
+  heroText: { marginBottom: spacing.xl },
+  heading: { color: colors.onPrimary, fontSize: 26, fontWeight: '800', marginBottom: spacing.sm },
+  subheading: { color: '#C9D6E8', fontSize: 14, lineHeight: 20 },
+
+  stepRow: { flexDirection: 'row', alignItems: 'center' },
+  dot: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
   },
-  selectFieldDisabled: { opacity: 0.5 },
-  selectValue: { color: '#fff', fontSize: 14, flex: 1, marginRight: 8 },
-  selectPlaceholder: { color: '#6B7280', fontSize: 14, flex: 1, marginRight: 8 },
-  selectChevron: { color: '#9CA3AF', fontSize: 12 },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
-  modalContent: {
-    backgroundColor: '#1E293B',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    padding: 16,
-    maxHeight: '70%',
+  dotActive: { backgroundColor: colors.accent },
+  dotText: { color: '#C9D6E8', fontSize: 13, fontWeight: '700' },
+  dotTextActive: { color: colors.onAccent },
+  line: {
+    flex: 1,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    marginHorizontal: 6,
+    overflow: 'hidden',
   },
-  modalTitle: { color: '#fff', fontSize: 16, fontWeight: '700', marginBottom: 12 },
-  modalList: { flexGrow: 0 },
-  modalItem: { paddingVertical: 14, paddingHorizontal: 12, borderRadius: 8 },
-  modalItemSelected: { backgroundColor: '#2563EB' },
-  modalItemText: { color: '#E5E7EB', fontSize: 14 },
-  modalItemTextSelected: { color: '#fff', fontWeight: '700' },
-  infoBox: { backgroundColor: '#1E293B', borderRadius: 10, padding: 14, marginTop: 24, marginBottom: 20 },
-  infoTitle: { color: '#fff', fontWeight: '600', fontSize: 13, marginBottom: 4 },
-  infoText: { color: '#9CA3AF', fontSize: 12 },
-  continueButton: { backgroundColor: '#FFC107', borderRadius: 12, paddingVertical: 16, alignItems: 'center', marginTop: 8 },
-  continueText: { fontWeight: '700', fontSize: 16 },
-  backButton: { alignItems: 'center', marginTop: 12 },
-  backText: { color: '#9CA3AF', fontSize: 13 },
-  logoutButton: { marginTop: 16, alignItems: 'center' },
-  logoutText: { color: '#9CA3AF', fontSize: 13 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
-  genreChip: { backgroundColor: '#1E293B', borderRadius: 20, paddingVertical: 10, paddingHorizontal: 16, marginRight: 8, marginBottom: 8 },
-  genreChipActive: { backgroundColor: '#FFC107' },
-  genreChipText: { color: '#fff', fontSize: 13, fontWeight: '600' },
-  genreChipTextActive: { color: '#0F1729' },
-  orgSection: { marginTop: 16, marginBottom: 8 },
-  orgSectionTitle: { color: '#fff', fontSize: 14, fontWeight: '600', marginBottom: 10 },
-  suggestedHint: { color: '#FFC107', fontSize: 11, marginBottom: 8 },
-  orgChip: { backgroundColor: '#1E293B', borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12, marginRight: 8, marginBottom: 8, borderWidth: 1, borderColor: '#374151' },
-  orgChipSelected: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
-  orgChipText: { color: '#9CA3AF', fontSize: 12 },
-  orgChipTextSelected: { color: '#fff', fontWeight: '600' },
-  selectedCount: { color: '#FFC107', fontSize: 12, marginTop: 8, marginBottom: 4, textAlign: 'center' },
+  lineFill: { height: 3, backgroundColor: colors.accent },
+  stepLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.sm },
+  stepLabel: { color: '#9FB4D1', fontSize: 11 },
+  stepLabelActive: { color: colors.onPrimary, fontWeight: '700' },
+
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.card + 4,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginHorizontal: spacing.lg,
+    marginTop: -36,
+    padding: spacing.xl,
+    ...shadow.card,
+  },
+  group: { marginTop: spacing.md },
+  cardTitle: { color: colors.text, fontSize: 18, fontWeight: '700', marginBottom: 4 },
+  cardHint: { color: colors.textMuted, fontSize: 13 },
+
+  infoBox: {
+    backgroundColor: colors.primaryTint,
+    borderRadius: radius.button,
+    padding: spacing.lg,
+    marginTop: spacing.xl,
+    marginBottom: spacing.lg,
+  },
+  infoTitle: { color: colors.primary, fontWeight: '700', fontSize: 13, marginBottom: 4 },
+  infoText: { color: colors.textMuted, fontSize: 12, lineHeight: 17 },
+
+  primaryButton: {
+    backgroundColor: colors.accent,
+    borderRadius: radius.button,
+    paddingVertical: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 52,
+    ...shadow.card,
+  },
+  primaryText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
+  buttonDisabled: { opacity: 0.45 },
+  backButton: { alignItems: 'center', paddingVertical: spacing.md, marginTop: spacing.xs },
+  backText: { color: colors.textMuted, fontSize: 14, fontWeight: '600' },
+  retryButton: { alignSelf: 'stretch', marginTop: spacing.lg },
+
+  stateBox: { alignItems: 'center', paddingVertical: spacing.xl },
+  stateEmoji: { fontSize: 36, marginBottom: spacing.sm },
+  stateTitle: { color: colors.text, fontSize: 16, fontWeight: '700', marginBottom: 4 },
+  stateText: { color: colors.textMuted, fontSize: 13, marginTop: spacing.sm, textAlign: 'center' },
+
+  doneBox: { alignItems: 'center', paddingVertical: spacing.md },
+  successWrap: { width: 260, height: 150, alignItems: 'center', justifyContent: 'center' },
+  successCircle: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadow.card,
+  },
+  successCheck: { color: colors.onPrimary, fontSize: 48, fontWeight: '800' },
+  doneTitle: { color: colors.text, fontSize: 22, fontWeight: '800', textAlign: 'center', marginTop: spacing.sm },
+  doneText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', marginTop: spacing.sm, lineHeight: 20 },
+  doneButtonWrap: { alignSelf: 'stretch', marginTop: spacing.xl },
+
+  logoutButton: { alignItems: 'center', paddingVertical: spacing.lg, marginTop: spacing.sm },
+  logoutText: { color: colors.textMuted, fontSize: 13 },
 });
