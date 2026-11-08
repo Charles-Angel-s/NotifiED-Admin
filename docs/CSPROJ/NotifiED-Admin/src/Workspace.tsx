@@ -1,0 +1,962 @@
+import { useMemo, useState, type FormEvent } from 'react'
+import './Workspace.css'
+
+export type DemoRole = 'organizer' | 'admin'
+export type SubmissionKind = 'Organization' | 'Event'
+export type SubmissionStatus = 'Pending' | 'Approved' | 'Needs changes'
+export interface DemoEventDetails {
+  eventType: 'organization' | 'general'
+  venue: string
+  venueDetails: string
+  startDateTime: string
+  endDateTime: string
+  category: string
+  capacity: string
+  registrationRequired: boolean
+  registrationDeadline: string
+  posterUrl: string
+  contactName: string
+  contactEmail: string
+  organizations: string[]
+  eligiblePrograms: string[]
+  eligibleYearLevels: number[]
+}
+export interface DemoOrganizationOfficer {
+  name: string
+  position: string
+}
+export interface DemoOrganizationDetails {
+  goals: string
+  category: string
+  school: string
+  logoUrl: string
+  contactEmail: string
+  socialUrl: string
+  officers: DemoOrganizationOfficer[]
+}
+export interface OrganizationFields {
+  name: string
+  description: string
+  goals: string
+  category: string
+  school: string
+  logoUrl: string
+  contactEmail: string
+  socialUrl: string
+}
+export interface DemoOrganization {
+  id: string
+  fields: OrganizationFields
+}
+export interface DemoOrganizationChangeRequest {
+  id: string
+  organizationId: string
+  organizationName: string
+  submittedBy: string
+  submittedAt: string
+  status: SubmissionStatus
+  current: OrganizationFields
+  proposed: Partial<OrganizationFields>
+  reviewNote?: string
+}
+
+export interface DemoSubmission {
+  id: string
+  kind: SubmissionKind
+  title: string
+  organization: string
+  description: string
+  submittedBy: string
+  submittedAt: string
+  status: SubmissionStatus
+  reviewNote?: string
+  eventDetails?: DemoEventDetails
+  organizationDetails?: DemoOrganizationDetails
+}
+
+export const starterSubmissions: DemoSubmission[] = [
+  {
+    id: 'demo-1',
+    kind: 'Organization',
+    title: 'Campus Green Collective',
+    organization: 'Campus Green Collective',
+    description: 'A student group focused on sustainability projects and campus clean-up events.',
+    submittedBy: 'organizer@demo.local',
+    submittedAt: 'Today, 9:15 AM',
+    status: 'Pending',
+  },
+  {
+    id: 'demo-2',
+    kind: 'Event',
+    title: 'Creative Futures: Student Showcase',
+    organization: 'Arts and Media Society',
+    description: 'An afternoon showcase for student work, performances, and creative workshops.',
+    submittedBy: 'organizer@demo.local',
+    submittedAt: 'Yesterday, 3:40 PM',
+    status: 'Pending',
+  },
+  {
+    id: 'demo-3',
+    kind: 'Event',
+    title: 'Welcome Week Volunteer Fair',
+    organization: 'Community Service Club',
+    description: 'A fair connecting new students with campus and neighborhood volunteer groups.',
+    submittedBy: 'organizer@demo.local',
+    submittedAt: 'Oct 28, 2026',
+    status: 'Approved',
+  },
+  {
+    id: 'demo-4',
+    kind: 'Organization',
+    title: 'Northstar Debate Society',
+    organization: 'Northstar Debate Society',
+    description: 'A student debate organization hosting weekly practice sessions and open forums.',
+    submittedBy: 'organizer@demo.local',
+    submittedAt: 'Oct 24, 2026',
+    status: 'Needs changes',
+    reviewNote: 'Please add a contact email and clarify the organization goals.',
+  },
+]
+
+export const starterOrganizations: DemoOrganization[] = [
+  {
+    id: 'org-arts',
+    fields: {
+      name: 'Arts and Media Society',
+      description: 'A student community for visual arts, media, and creative collaboration.',
+      goals: 'Create opportunities for students to learn, share work, and collaborate on creative projects.',
+      category: 'Arts and Culture',
+      school: 'SOMA',
+      logoUrl: '',
+      contactEmail: 'arts@demo.local',
+      socialUrl: '',
+    },
+  },
+  {
+    id: 'org-community',
+    fields: {
+      name: 'Community Service Club',
+      description: 'A student group organizing volunteer opportunities on and off campus.',
+      goals: 'Connect students with service projects that support the campus and surrounding community.',
+      category: 'Community Service',
+      school: '',
+      logoUrl: '',
+      contactEmail: 'service@demo.local',
+      socialUrl: '',
+    },
+  },
+]
+
+type WorkspaceProps = {
+  role: DemoRole
+  email: string
+  submissions: DemoSubmission[]
+  organizations: DemoOrganization[]
+  organizationChangeRequests: DemoOrganizationChangeRequest[]
+  onSignOut: () => void
+  onAddSubmission: (submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => void
+  onReviewSubmission: (id: string, status: SubmissionStatus, reviewNote?: string) => void
+  onAddOrganizationChangeRequest: (request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) => void
+  onReviewOrganizationChangeRequest: (id: string, status: SubmissionStatus, reviewNote?: string) => void
+}
+
+type Filter = 'All' | SubmissionStatus
+
+function shortName(email: string) {
+  const name = email.split('@')[0]?.replace(/[._-]+/g, ' ').trim()
+  return name ? name.replace(/\b\w/g, (letter) => letter.toUpperCase()) : 'Demo User'
+}
+
+function StatusPill({ status }: { status: SubmissionStatus }) {
+  const className = status === 'Needs changes' ? 'needs-changes' : status.toLowerCase()
+  return <span className={`status-pill status-pill--${className}`}>{status}</span>
+}
+
+function SubmissionCard({
+  submission,
+  isAdmin,
+  onReview,
+}: {
+  submission: DemoSubmission
+  isAdmin: boolean
+  onReview: WorkspaceProps['onReviewSubmission']
+}) {
+  return (
+    <article className="submission-card">
+      <div className={`submission-kind submission-kind--${submission.kind.toLowerCase()}`}>
+        {submission.kind === 'Organization' ? 'ORG' : 'EVENT'}
+      </div>
+      <div className="submission-card__body">
+        <div className="submission-card__topline">
+          <div>
+            <p className="submission-card__kind">{submission.kind} submission</p>
+            <h3>{submission.title}</h3>
+          </div>
+          <StatusPill status={submission.status} />
+        </div>
+        <p className="submission-card__description">{submission.description}</p>
+        {submission.eventDetails && (
+          <>
+            <div className="event-details-summary">
+              <span><strong>Type</strong>{submission.eventDetails.eventType === 'organization' ? 'Organization' : 'General'}</span>
+              <span><strong>Venue</strong>{submission.eventDetails.venue}</span>
+              <span><strong>Date</strong>{new Date(submission.eventDetails.startDateTime).toLocaleString()}</span>
+              <span><strong>Contact</strong>{submission.eventDetails.contactName} · {submission.eventDetails.contactEmail}</span>
+              <span><strong>Registration</strong>{submission.eventDetails.registrationRequired ? 'Required' : 'Not required'}</span>
+              <span><strong>Audience</strong>{submission.eventDetails.eligiblePrograms.length || submission.eventDetails.eligibleYearLevels.length ? 'Selected programs / year levels' : 'Open to all students'}</span>
+            </div>
+            <details className="event-details-more">
+              <summary>View full event details</summary>
+              <dl>
+                <div><dt>Category</dt><dd>{submission.eventDetails.category || 'Not specified'}</dd></div>
+                <div><dt>Venue details</dt><dd>{submission.eventDetails.venueDetails || 'Not specified'}</dd></div>
+                <div><dt>End time</dt><dd>{new Date(submission.eventDetails.endDateTime).toLocaleString()}</dd></div>
+                <div><dt>Capacity</dt><dd>{submission.eventDetails.capacity || 'Unlimited'}</dd></div>
+                <div><dt>Registration deadline</dt><dd>{submission.eventDetails.registrationDeadline ? new Date(submission.eventDetails.registrationDeadline).toLocaleString() : 'Not specified'}</dd></div>
+                <div><dt>Programs</dt><dd>{submission.eventDetails.eligiblePrograms.length ? submission.eventDetails.eligiblePrograms.join(', ') : 'All programs'}</dd></div>
+                <div><dt>Year levels</dt><dd>{submission.eventDetails.eligibleYearLevels.length ? submission.eventDetails.eligibleYearLevels.join(', ') : 'All year levels'}</dd></div>
+                {submission.eventDetails.posterUrl && <div><dt>Poster</dt><dd>{submission.eventDetails.posterUrl}</dd></div>}
+              </dl>
+            </details>
+          </>
+        )}
+        {submission.organizationDetails && (
+          <>
+            <div className="event-details-summary organization-details-summary">
+              <span><strong>Category</strong>{submission.organizationDetails.category}</span>
+              <span><strong>Contact</strong>{submission.organizationDetails.contactEmail}</span>
+              {submission.organizationDetails.school && <span><strong>School</strong>{submission.organizationDetails.school}</span>}
+            </div>
+            <details className="event-details-more">
+              <summary>View full organization details</summary>
+              <dl>
+                <div><dt>Goals</dt><dd>{submission.organizationDetails.goals}</dd></div>
+                <div><dt>School</dt><dd>{submission.organizationDetails.school || 'Not specified'}</dd></div>
+                <div><dt>Social link</dt><dd>{submission.organizationDetails.socialUrl || 'Not specified'}</dd></div>
+                <div><dt>Logo URL</dt><dd>{submission.organizationDetails.logoUrl || 'Not specified'}</dd></div>
+                <div><dt>Initial officers</dt><dd>{submission.organizationDetails.officers.length ? submission.organizationDetails.officers.map((officer) => `${officer.name} — ${officer.position}`).join('; ') : 'None listed'}</dd></div>
+              </dl>
+            </details>
+          </>
+        )}
+        <div className="submission-card__meta">
+          <span>{submission.organization}</span>
+          <span>{isAdmin ? `Submitted by ${submission.submittedBy}` : `Submitted ${submission.submittedAt}`}</span>
+        </div>
+        {submission.reviewNote && (
+          <div className="review-note"><strong>Review note:</strong> {submission.reviewNote}</div>
+        )}
+        {isAdmin && submission.status === 'Pending' && (
+          <div className="review-actions">
+            <button className="button button--approve" type="button" onClick={() => onReview(submission.id, 'Approved')}>
+              Approve
+            </button>
+            <button
+              className="button button--revision"
+              type="button"
+              onClick={() => onReview(submission.id, 'Needs changes', 'Please add more detail and resubmit for review.')}
+            >
+              Request changes
+            </button>
+          </div>
+        )}
+      </div>
+    </article>
+  )
+}
+
+function NewSubmissionDialog({
+  onClose,
+  onSubmit,
+  email,
+}: {
+  onClose: () => void
+  onSubmit: WorkspaceProps['onAddSubmission']
+  email: string
+}) {
+  const [kind, setKind] = useState<SubmissionKind>('Event')
+  const [title, setTitle] = useState('')
+  const [organization, setOrganization] = useState('')
+  const [description, setDescription] = useState('')
+  const [organizationGoals, setOrganizationGoals] = useState('')
+  const [organizationCategory, setOrganizationCategory] = useState('')
+  const [organizationSchool, setOrganizationSchool] = useState('')
+  const [organizationLogoUrl, setOrganizationLogoUrl] = useState('')
+  const [organizationContactEmail, setOrganizationContactEmail] = useState('')
+  const [organizationSocialUrl, setOrganizationSocialUrl] = useState('')
+  const [officers, setOfficers] = useState<Array<{ id: number; name: string; position: string }>>([])
+  const [eventType, setEventType] = useState<'organization' | 'general'>('organization')
+  const [category, setCategory] = useState('')
+  const [venue, setVenue] = useState('Auditorium')
+  const [venueDetails, setVenueDetails] = useState('')
+  const [startDateTime, setStartDateTime] = useState('')
+  const [endDateTime, setEndDateTime] = useState('')
+  const [capacity, setCapacity] = useState('')
+  const [registrationRequired, setRegistrationRequired] = useState(true)
+  const [registrationDeadline, setRegistrationDeadline] = useState('')
+  const [posterUrl, setPosterUrl] = useState('')
+  const [contactName, setContactName] = useState('')
+  const [contactEmail, setContactEmail] = useState('')
+  const [selectedOrganizations, setSelectedOrganizations] = useState<string[]>([])
+  const [eligiblePrograms, setEligiblePrograms] = useState<string[]>([])
+  const [eligibleYearLevels, setEligibleYearLevels] = useState<number[]>([])
+  const [formError, setFormError] = useState('')
+
+  const demoOrganizations = ['Arts and Media Society', 'Community Service Club', 'Student Council']
+  const demoPrograms = ['BSARCH', 'BSCS', 'BSIT', 'ACT', 'BSCE', 'BSA', 'BMMA']
+  const demoYearLevels = [1, 2, 3, 4, 11, 12]
+
+  function toggleStringChoice(value: string, current: string[], update: (next: string[]) => void) {
+    update(current.includes(value) ? current.filter((item) => item !== value) : [...current, value])
+  }
+
+  function toggleYearLevel(value: number) {
+    setEligibleYearLevels((current) => current.includes(value)
+      ? current.filter((item) => item !== value)
+      : [...current, value])
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (kind === 'Event') {
+      const start = new Date(startDateTime)
+      const end = new Date(endDateTime)
+      const deadline = registrationRequired && registrationDeadline ? new Date(registrationDeadline) : null
+      if (end <= start) {
+        setFormError('The event end time must be after the start time.')
+        return
+      }
+      if (deadline && deadline > start) {
+        setFormError('The registration deadline must be no later than the event start.')
+        return
+      }
+      if (eventType === 'organization' && selectedOrganizations.length === 0) {
+        setFormError('Choose at least one hosting organization for an organization event.')
+        return
+      }
+
+      const hostLabel = eventType === 'general' ? organization.trim() : selectedOrganizations.join(', ')
+      const eventDetails: DemoEventDetails = {
+        eventType,
+        venue,
+        venueDetails: venueDetails.trim(),
+        startDateTime,
+        endDateTime,
+        category,
+        capacity,
+        registrationRequired,
+        registrationDeadline: registrationRequired ? registrationDeadline : '',
+        posterUrl: posterUrl.trim(),
+        contactName: contactName.trim(),
+        contactEmail: contactEmail.trim(),
+        organizations: eventType === 'general' ? [] : selectedOrganizations,
+        eligiblePrograms,
+        eligibleYearLevels,
+      }
+      onSubmit({ kind, title: title.trim(), organization: hostLabel, description: description.trim(), submittedBy: email, eventDetails })
+    } else {
+      const organizationDetails: DemoOrganizationDetails = {
+        goals: organizationGoals.trim(),
+        category: organizationCategory,
+        school: organizationSchool,
+        logoUrl: organizationLogoUrl.trim(),
+        contactEmail: organizationContactEmail.trim(),
+        socialUrl: organizationSocialUrl.trim(),
+        officers: officers.map(({ name, position }) => ({ name: name.trim(), position: position.trim() })),
+      }
+      onSubmit({ kind, title: title.trim(), organization: title.trim(), description: description.trim(), submittedBy: email, organizationDetails })
+    }
+    onClose()
+  }
+
+  return (
+    <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className="submission-dialog" role="dialog" aria-modal="true" aria-labelledby="new-submission-title">
+        <div className="dialog-heading">
+          <div>
+            <p className="eyebrow">ORGANIZER WORKSPACE</p>
+            <h2 id="new-submission-title">{kind === 'Event' ? 'New event submission' : 'New organization proposal'}</h2>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Close form">×</button>
+        </div>
+        <p className="dialog-intro">{kind === 'Event' ? 'Enter the event details for campus review. You can track its status in your workspace.' : 'Share your organization details with the campus review team.'}</p>
+        <form className="submission-form" onSubmit={submit}>
+          <label htmlFor="submission-kind">Submission type</label>
+          <select id="submission-kind" value={kind} onChange={(event) => setKind(event.target.value as SubmissionKind)}>
+            <option>Organization</option>
+            <option>Event</option>
+          </select>
+
+          <label htmlFor="submission-title">{kind === 'Organization' ? 'Organization name' : 'Event title'}</label>
+          <input id="submission-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder={kind === 'Organization' ? 'e.g. Campus Green Collective' : 'e.g. Student Showcase'} required />
+
+          {kind === 'Organization' ? (
+            <>
+              <label htmlFor="organization-description">Description</label>
+              <textarea id="organization-description" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Describe the organization and what it does." rows={4} required />
+              <label htmlFor="organization-goals">Goals</label>
+              <textarea id="organization-goals" value={organizationGoals} onChange={(event) => setOrganizationGoals(event.target.value)} placeholder="What does the organization aim to accomplish?" rows={3} required />
+
+              <div className="form-two-columns">
+                <div>
+                  <label htmlFor="organization-category">Category</label>
+                  <select id="organization-category" value={organizationCategory} onChange={(event) => setOrganizationCategory(event.target.value)} required>
+                    <option value="">Choose a category</option>
+                    <option>Academic</option><option>Sports</option><option>Arts and Culture</option><option>Community Service</option><option>Special Interest</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="organization-school">School <span className="optional-label">Optional</span></label>
+                  <select id="organization-school" value={organizationSchool} onChange={(event) => setOrganizationSchool(event.target.value)}>
+                    <option value="">All schools / not specified</option>
+                    <option value="SHS">Senior High School</option><option value="SOAR">School of Architecture</option><option value="SOCIT">School of Computing and Information Technology</option><option value="SOE">School of Engineering</option><option value="SOM">School of Management</option><option value="SOMA">School of Multimedia and Arts</option><option value="GS">Graduate School</option>
+                  </select>
+                </div>
+              </div>
+
+              <label htmlFor="organization-contact">Contact email</label>
+              <input id="organization-contact" type="email" value={organizationContactEmail} onChange={(event) => setOrganizationContactEmail(event.target.value)} placeholder="organization@school.edu" required />
+
+              <div className="form-two-columns">
+                <div>
+                  <label htmlFor="organization-logo">Logo URL <span className="optional-label">Optional</span></label>
+                  <input id="organization-logo" type="url" value={organizationLogoUrl} onChange={(event) => setOrganizationLogoUrl(event.target.value)} placeholder="https://example.com/logo.png" />
+                </div>
+                <div>
+                  <label htmlFor="organization-social">Social link <span className="optional-label">Optional</span></label>
+                  <input id="organization-social" type="url" value={organizationSocialUrl} onChange={(event) => setOrganizationSocialUrl(event.target.value)} placeholder="https://social.example/club" />
+                </div>
+              </div>
+
+              <fieldset className="choice-fieldset">
+                <legend>Initial officers <span className="optional-label">Optional</span></legend>
+                <p className="field-help">Add a name and position for each officer. You can also submit without a roster.</p>
+                {officers.map((officer, index) => (
+                  <div className="officer-row" key={officer.id}>
+                    <div className="form-two-columns">
+                      <div>
+                        <label htmlFor={`officer-name-${officer.id}`}>Officer {index + 1} name</label>
+                        <input id={`officer-name-${officer.id}`} value={officer.name} onChange={(event) => setOfficers((current) => current.map((item) => item.id === officer.id ? { ...item, name: event.target.value } : item))} required />
+                      </div>
+                      <div>
+                        <label htmlFor={`officer-position-${officer.id}`}>Position</label>
+                        <input id={`officer-position-${officer.id}`} value={officer.position} onChange={(event) => setOfficers((current) => current.map((item) => item.id === officer.id ? { ...item, position: event.target.value } : item))} placeholder="e.g. President" required />
+                      </div>
+                    </div>
+                    <button className="remove-officer" type="button" onClick={() => setOfficers((current) => current.filter((item) => item.id !== officer.id))}>Remove officer</button>
+                  </div>
+                ))}
+                <button className="add-officer" type="button" onClick={() => setOfficers((current) => [...current, { id: Date.now(), name: '', position: '' }])}>＋ Add officer</button>
+              </fieldset>
+            </>
+          ) : (
+            <>
+              <label htmlFor="event-type">Event type</label>
+              <select id="event-type" value={eventType} onChange={(event) => {
+                const nextType = event.target.value as 'organization' | 'general'
+                setEventType(nextType)
+                if (nextType === 'general') setSelectedOrganizations([])
+                setFormError('')
+              }}>
+                <option value="organization">Organization event</option>
+                <option value="general">General campus event</option>
+              </select>
+
+              {eventType === 'general' ? (
+                <>
+                  <label htmlFor="event-host">Host name</label>
+                  <input id="event-host" value={organization} onChange={(event) => setOrganization(event.target.value)} placeholder="Department or campus host" required />
+                </>
+              ) : (
+                <fieldset className="choice-fieldset">
+                  <legend>Hosting organization(s)</legend>
+                  <p className="field-help">Choose at least one. Multiple organizations can co-host.</p>
+                  {demoOrganizations.map((name) => (
+                    <label className="check-option" key={name}>
+                      <input type="checkbox" checked={selectedOrganizations.includes(name)} onChange={() => toggleStringChoice(name, selectedOrganizations, setSelectedOrganizations)} />
+                      <span>{name}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+
+              <label htmlFor="event-description">Event description</label>
+              <textarea id="event-description" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Describe the event for students and reviewers." rows={4} required />
+
+              <div className="form-two-columns">
+                <div>
+                  <label htmlFor="event-category">Category <span className="optional-label">Optional</span></label>
+                  <select id="event-category" value={category} onChange={(event) => setCategory(event.target.value)}>
+                    <option value="">Choose a category</option>
+                    <option>Academic</option><option>Sports</option><option>Social</option><option>Cultural</option><option>Seminar or Workshop</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="event-venue">Venue</label>
+                  <select id="event-venue" value={venue} onChange={(event) => setVenue(event.target.value)} required>
+                    <option>Auditorium</option>
+                  </select>
+                </div>
+              </div>
+              <label htmlFor="venue-details">Venue details <span className="optional-label">Optional</span></label>
+              <input id="venue-details" value={venueDetails} onChange={(event) => setVenueDetails(event.target.value)} placeholder="Room, building, or meeting point" />
+
+              <div className="form-two-columns">
+                <div>
+                  <label htmlFor="event-start">Start date and time</label>
+                  <input id="event-start" type="datetime-local" value={startDateTime} onChange={(event) => { setStartDateTime(event.target.value); setFormError('') }} required />
+                </div>
+                <div>
+                  <label htmlFor="event-end">End date and time</label>
+                  <input id="event-end" type="datetime-local" value={endDateTime} onChange={(event) => { setEndDateTime(event.target.value); setFormError('') }} required />
+                </div>
+              </div>
+
+              <div className="form-two-columns">
+                <div>
+                  <label htmlFor="event-capacity">Capacity <span className="optional-label">Optional</span></label>
+                  <input id="event-capacity" type="number" min="1" value={capacity} onChange={(event) => setCapacity(event.target.value)} placeholder="Leave blank for unlimited" />
+                </div>
+                <div>
+                  <label htmlFor="registration-deadline">Registration deadline <span className="optional-label">Optional</span></label>
+                  <input id="registration-deadline" type="datetime-local" value={registrationDeadline} onChange={(event) => { setRegistrationDeadline(event.target.value); setFormError('') }} disabled={!registrationRequired} />
+                </div>
+              </div>
+              <label className="check-option registration-toggle">
+                <input type="checkbox" checked={registrationRequired} onChange={(event) => setRegistrationRequired(event.target.checked)} />
+                <span>Registration is required</span>
+              </label>
+
+              <label htmlFor="poster-url">Poster URL <span className="optional-label">Optional</span></label>
+              <input id="poster-url" type="url" value={posterUrl} onChange={(event) => setPosterUrl(event.target.value)} placeholder="https://example.com/poster.jpg" />
+
+              <div className="form-two-columns">
+                <div>
+                  <label htmlFor="contact-name">Contact name</label>
+                  <input id="contact-name" value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder="Event contact" required />
+                </div>
+                <div>
+                  <label htmlFor="contact-email">Contact email</label>
+                  <input id="contact-email" type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} placeholder="contact@school.edu" required />
+                </div>
+              </div>
+
+              <fieldset className="choice-fieldset">
+                <legend>Who can attend? <span className="optional-label">Optional</span></legend>
+                <p className="field-help">Leave both lists empty to open the event to all students.</p>
+                <strong className="field-subheading">Programs</strong>
+                <div className="checkbox-grid">
+                  {demoPrograms.map((program) => (
+                    <label className="check-option" key={program}>
+                      <input type="checkbox" checked={eligiblePrograms.includes(program)} onChange={() => toggleStringChoice(program, eligiblePrograms, setEligiblePrograms)} />
+                      <span>{program}</span>
+                    </label>
+                  ))}
+                </div>
+                <strong className="field-subheading">Year levels</strong>
+                <div className="checkbox-grid checkbox-grid--years">
+                  {demoYearLevels.map((year) => (
+                    <label className="check-option" key={year}>
+                      <input type="checkbox" checked={eligibleYearLevels.includes(year)} onChange={() => toggleYearLevel(year)} />
+                      <span>{year === 11 ? 'Grade 11' : year === 12 ? 'Grade 12' : `Year ${year}`}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </>
+          )}
+
+          {formError && <p className="form-error" role="alert">{formError}</p>}
+
+          <div className="dialog-actions">
+            <button className="button button--quiet" type="button" onClick={onClose}>Cancel</button>
+            <button className="button button--primary" type="submit">Send for review <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+      </section>
+    </div>
+  )
+}
+
+function OrganizationChangeDialog({
+  organizations,
+  pendingOrganizationIds,
+  onClose,
+  onSubmit,
+  email,
+}: {
+  organizations: DemoOrganization[]
+  pendingOrganizationIds: string[]
+  onClose: () => void
+  onSubmit: WorkspaceProps['onAddOrganizationChangeRequest']
+  email: string
+}) {
+  const firstOrganization = organizations[0]
+  const [organizationId, setOrganizationId] = useState(firstOrganization?.id ?? '')
+  const [values, setValues] = useState<OrganizationFields>(firstOrganization?.fields ?? {
+    name: '', description: '', goals: '', category: '', school: '', logoUrl: '', contactEmail: '', socialUrl: '',
+  })
+  const [error, setError] = useState('')
+  const selectedOrganization = organizations.find((organization) => organization.id === organizationId)
+  const hasPendingRequest = pendingOrganizationIds.includes(organizationId)
+
+  function selectOrganization(nextId: string) {
+    const selected = organizations.find((organization) => organization.id === nextId)
+    if (!selected) return
+    setOrganizationId(nextId)
+    setValues({ ...selected.fields })
+    setError('')
+  }
+
+  function updateField(field: keyof OrganizationFields, value: string) {
+    setValues((current) => ({ ...current, [field]: value }))
+    setError('')
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!selectedOrganization) return
+    if (hasPendingRequest) {
+      setError('There is already a pending update request for this organization.')
+      return
+    }
+
+    const proposed: Partial<OrganizationFields> = {}
+    for (const field of Object.keys(values) as Array<keyof OrganizationFields>) {
+      const nextValue = values[field].trim()
+      if (nextValue && nextValue !== selectedOrganization.fields[field]) proposed[field] = nextValue
+    }
+    if (Object.keys(proposed).length === 0) {
+      setError('Change at least one field before sending the request.')
+      return
+    }
+
+    onSubmit({
+      organizationId,
+      organizationName: selectedOrganization.fields.name,
+      submittedBy: email,
+      current: { ...selectedOrganization.fields },
+      proposed,
+    })
+    onClose()
+  }
+
+  return (
+    <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className="submission-dialog" role="dialog" aria-modal="true" aria-labelledby="organization-change-title">
+        <div className="dialog-heading">
+          <div>
+            <p className="eyebrow">ORGANIZER WORKSPACE</p>
+            <h2 id="organization-change-title">Propose an update</h2>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Close form">×</button>
+        </div>
+        <p className="dialog-intro">Choose an approved organization and edit the details you want reviewed. The update goes live only after Admin approval.</p>
+        {organizations.length === 0 ? (
+          <div className="form-error">There are no approved organizations available in this demo yet.</div>
+        ) : (
+          <form className="submission-form" onSubmit={submit}>
+            <label htmlFor="change-organization">Organization</label>
+            <select id="change-organization" value={organizationId} onChange={(event) => selectOrganization(event.target.value)}>
+              {organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.fields.name}</option>)}
+            </select>
+
+            {hasPendingRequest && <p className="pending-warning">This organization already has an update waiting for review. The SQL allows one pending request per organization.</p>}
+
+            <label htmlFor="change-name">Name</label>
+            <input id="change-name" value={values.name} onChange={(event) => updateField('name', event.target.value)} required />
+
+            <label htmlFor="change-description">Description</label>
+            <textarea id="change-description" value={values.description} onChange={(event) => updateField('description', event.target.value)} rows={3} required />
+
+            <label htmlFor="change-goals">Goals</label>
+            <textarea id="change-goals" value={values.goals} onChange={(event) => updateField('goals', event.target.value)} rows={3} required />
+
+            <div className="form-two-columns">
+              <div>
+                <label htmlFor="change-category">Category</label>
+                <select id="change-category" value={values.category} onChange={(event) => updateField('category', event.target.value)} required>
+                  <option>Academic</option><option>Sports</option><option>Arts and Culture</option><option>Community Service</option><option>Special Interest</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="change-school">School <span className="optional-label">Optional</span></label>
+                <select id="change-school" value={values.school} onChange={(event) => updateField('school', event.target.value)}>
+                  <option value="">No change / not specified</option>
+                  <option value="SHS">Senior High School</option><option value="SOAR">School of Architecture</option><option value="SOCIT">School of Computing and Information Technology</option><option value="SOE">School of Engineering</option><option value="SOM">School of Management</option><option value="SOMA">School of Multimedia and Arts</option><option value="GS">Graduate School</option>
+                </select>
+              </div>
+            </div>
+
+            <label htmlFor="change-contact-email">Contact email</label>
+            <input id="change-contact-email" type="email" value={values.contactEmail} onChange={(event) => updateField('contactEmail', event.target.value)} required />
+
+            <div className="form-two-columns">
+              <div>
+                <label htmlFor="change-logo">Logo URL <span className="optional-label">Optional</span></label>
+                <input id="change-logo" type="url" value={values.logoUrl} onChange={(event) => updateField('logoUrl', event.target.value)} />
+              </div>
+              <div>
+                <label htmlFor="change-social">Social link <span className="optional-label">Optional</span></label>
+                <input id="change-social" type="url" value={values.socialUrl} onChange={(event) => updateField('socialUrl', event.target.value)} />
+              </div>
+            </div>
+
+            <p className="field-help">Only changed, non-empty values are proposed. At least one field must change. Optional values can’t be cleared in this SQL workflow.</p>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <div className="dialog-actions">
+              <button className="button button--quiet" type="button" onClick={onClose}>Cancel</button>
+              <button className="button button--primary" type="submit" disabled={hasPendingRequest}>Send update for review <span aria-hidden="true">→</span></button>
+            </div>
+          </form>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function OrganizationChangeCard({
+  request,
+  isAdmin,
+  onReview,
+}: {
+  request: DemoOrganizationChangeRequest
+  isAdmin: boolean
+  onReview: WorkspaceProps['onReviewOrganizationChangeRequest']
+}) {
+  const [showReasonField, setShowReasonField] = useState(false)
+  const [reason, setReason] = useState('')
+  const fieldLabels: Record<keyof OrganizationFields, string> = {
+    name: 'Name', description: 'Description', goals: 'Goals', category: 'Category', school: 'School', logoUrl: 'Logo URL', contactEmail: 'Contact email', socialUrl: 'Social link',
+  }
+
+  function reject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const trimmedReason = reason.trim()
+    if (!trimmedReason) return
+    onReview(request.id, 'Needs changes', trimmedReason)
+    setShowReasonField(false)
+  }
+
+  return (
+    <article className="change-request-card">
+      <div className="change-request-card__heading">
+        <div>
+          <p className="submission-card__kind">ORGANIZATION UPDATE REQUEST</p>
+          <h3>{request.organizationName}</h3>
+        </div>
+        <StatusPill status={request.status} />
+      </div>
+      <div className="change-request-card__meta">
+        <span>{isAdmin ? `Submitted by ${request.submittedBy}` : `Submitted ${request.submittedAt}`}</span>
+      </div>
+      <div className="change-request-diff">
+        {(Object.keys(request.proposed) as Array<keyof OrganizationFields>).map((field) => (
+          <div className="change-request-diff__row" key={field}>
+            <strong>{fieldLabels[field]}</strong>
+            <span>{request.current[field] || '—'}</span>
+            <span aria-hidden="true">→</span>
+            <span>{request.proposed[field] || '—'}</span>
+          </div>
+        ))}
+      </div>
+      {request.reviewNote && <div className="review-note"><strong>Review note:</strong> {request.reviewNote}</div>}
+      {isAdmin && request.status === 'Pending' && (
+        <div className="review-actions">
+          <button className="button button--approve" type="button" onClick={() => onReview(request.id, 'Approved')}>Approve update</button>
+          {!showReasonField ? (
+            <button className="button button--revision" type="button" onClick={() => setShowReasonField(true)}>Request changes</button>
+          ) : (
+            <form className="change-reason-form" onSubmit={reject}>
+              <label htmlFor={`change-reason-${request.id}`}>Reason for rejection</label>
+              <textarea id={`change-reason-${request.id}`} value={reason} onChange={(event) => setReason(event.target.value)} rows={2} required />
+              <button className="button button--revision" type="submit">Send reason</button>
+            </form>
+          )}
+        </div>
+      )}
+    </article>
+  )
+}
+
+export function Workspace({
+  role,
+  email,
+  submissions,
+  organizations,
+  organizationChangeRequests,
+  onSignOut,
+  onAddSubmission,
+  onReviewSubmission,
+  onAddOrganizationChangeRequest,
+  onReviewOrganizationChangeRequest,
+}: WorkspaceProps) {
+  const [filter, setFilter] = useState<Filter>(role === 'admin' ? 'Pending' : 'All')
+  const [showNewSubmission, setShowNewSubmission] = useState(false)
+  const [showOrganizationChangeDialog, setShowOrganizationChangeDialog] = useState(false)
+  const isAdmin = role === 'admin'
+  const roleSubmissions = isAdmin ? submissions : submissions.filter((submission) => submission.submittedBy.toLowerCase() === email.toLowerCase())
+  const roleChangeRequests = isAdmin ? organizationChangeRequests : organizationChangeRequests.filter((request) => request.submittedBy.toLowerCase() === email.toLowerCase())
+  const pendingOrganizationIds = organizationChangeRequests.filter((request) => request.status === 'Pending').map((request) => request.organizationId)
+  const pendingCount = roleSubmissions.filter((submission) => submission.status === 'Pending').length
+  const pendingChangeCount = organizationChangeRequests.filter((request) => request.status === 'Pending').length
+  const approvedCount = roleSubmissions.filter((submission) => submission.status === 'Approved').length
+  const changesCount = roleSubmissions.filter((submission) => submission.status === 'Needs changes').length
+
+  const visibleSubmissions = useMemo(() => {
+    return filter === 'All'
+      ? roleSubmissions
+      : roleSubmissions.filter((submission) => submission.status === filter)
+  }, [filter, roleSubmissions])
+
+  const filters: Filter[] = isAdmin ? ['Pending', 'Approved', 'Needs changes', 'All'] : ['All', 'Pending', 'Approved', 'Needs changes']
+
+  return (
+    <main className="workspace-shell">
+      <aside className="workspace-sidebar">
+        <a className="workspace-brand" href="#workspace" aria-label="NotifiED workspace">
+          <span className="workspace-brand__mark"><i /><i /><i /></span>
+          <span>Notifi<span>ED</span></span>
+        </a>
+        <div className="workspace-nav-label">WORKSPACE</div>
+        <nav className="workspace-nav" aria-label="Main navigation">
+          <a className="workspace-nav__item workspace-nav__item--active" href="#overview">
+            <span className="nav-glyph">▦</span> Overview
+          </a>
+          <a className="workspace-nav__item" href="#submissions">
+            <span className="nav-glyph">≡</span> {isAdmin ? 'Review submissions' : 'My submissions'}
+            {isAdmin && pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}
+          </a>
+          <a className="workspace-nav__item" href="#organization-changes">
+            <span className="nav-glyph">↻</span> {isAdmin ? 'Organization updates' : 'Organization updates'}
+            {isAdmin && pendingChangeCount > 0 && <span className="nav-count">{pendingChangeCount}</span>}
+          </a>
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-help">
+            <span className="sidebar-help__icon">✳</span>
+            <strong>{isAdmin ? 'Review with care' : 'Your ideas matter'}</strong>
+            <p>{isAdmin ? 'Every approval helps keep campus information reliable.' : 'Your submissions help keep campus life up to date.'}</p>
+          </div>
+          <button className="signout-button" type="button" onClick={onSignOut}>
+            <span aria-hidden="true">↪</span> Sign out
+          </button>
+        </div>
+      </aside>
+
+      <section className="workspace-main" id="overview">
+        <header className="workspace-topbar">
+          <div className="breadcrumb">NotifiED <span>/</span> {isAdmin ? 'Admin' : 'Organizer'} workspace</div>
+          <div className="workspace-user">
+            <span className="workspace-user__avatar">{isAdmin ? 'A' : 'O'}</span>
+            <span className="workspace-user__details"><strong>{shortName(email)}</strong><small>{isAdmin ? 'Administrator' : 'Organizer'}</small></span>
+            <span className="workspace-user__chevron">⌄</span>
+          </div>
+        </header>
+
+        <div className="workspace-content">
+          <div className="workspace-heading">
+            <div>
+              <p className="eyebrow">{isAdmin ? 'CAMPUS REVIEW DESK' : 'ORGANIZER PORTAL'}</p>
+              <h1>{isAdmin ? 'Review submissions' : `Welcome, ${shortName(email).split(' ')[0]}`}</h1>
+              <p className="workspace-subtitle">
+                {isAdmin ? 'Review proposals from campus organizers and keep the directory current.' : 'Share organization details and events with the campus community.'}
+              </p>
+            </div>
+            {!isAdmin && (
+              <div className="workspace-heading__actions">
+                <button className="button button--secondary new-submission-button" type="button" onClick={() => setShowOrganizationChangeDialog(true)}>Propose organization update</button>
+                <button className="button button--primary new-submission-button" type="button" onClick={() => setShowNewSubmission(true)}><span>＋</span> Submit an event</button>
+              </div>
+            )}
+          </div>
+
+          <div className="demo-banner"><span className="demo-banner__spark">✳</span><span><strong>Demo workspace</strong> — changes are temporary and stay in this browser session.</span></div>
+
+          <div className="stat-grid">
+            <article className="stat-card stat-card--featured">
+              <span className="stat-card__label">{isAdmin ? 'Waiting for review' : 'Total submissions'}</span>
+              <strong>{isAdmin ? pendingCount + pendingChangeCount : roleSubmissions.length}</strong>
+              <span className="stat-card__foot">{isAdmin ? 'Submissions and organization updates' : 'Across your submissions'}</span>
+              <span className="stat-card__decoration">{isAdmin ? '◎' : '↗'}</span>
+            </article>
+            <article className="stat-card">
+              <span className="stat-card__label">Approved</span>
+              <strong>{approvedCount}</strong>
+              <span className="stat-card__foot">Ready for the campus app</span>
+              <span className="stat-card__decoration stat-card__decoration--green">✓</span>
+            </article>
+            <article className="stat-card">
+              <span className="stat-card__label">Needs changes</span>
+              <strong>{changesCount}</strong>
+              <span className="stat-card__foot">Returned to organizers</span>
+              <span className="stat-card__decoration stat-card__decoration--gold">↻</span>
+            </article>
+          </div>
+
+          <section className="submissions-section" id="submissions">
+            <div className="submissions-section__heading">
+              <div>
+                <h2>{isAdmin ? 'Submission queue' : 'Your submissions'}</h2>
+                <p>{isAdmin ? 'Check the details before approving or requesting changes.' : 'Follow each proposal from submission through review.'}</p>
+              </div>
+              <span className="result-count">{visibleSubmissions.length} {visibleSubmissions.length === 1 ? 'item' : 'items'}</span>
+            </div>
+            <div className="filter-row" role="group" aria-label="Filter submissions">
+              {filters.map((item) => (
+                <button key={item} className={`filter-chip${filter === item ? ' filter-chip--active' : ''}`} type="button" onClick={() => setFilter(item)}>
+                  {item === 'Needs changes' ? 'Needs changes' : item}
+                  {item === 'Pending' && <span>{pendingCount}</span>}
+                </button>
+              ))}
+            </div>
+            <div className="submission-list">
+              {visibleSubmissions.length ? visibleSubmissions.map((submission) => (
+                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} />
+              )) : (
+                <div className="empty-state">
+                  <span>✳</span>
+                  <strong>No submissions here yet</strong>
+                  <p>{isAdmin ? 'There are no items in this review category.' : 'New proposals will appear here after you send them for review.'}</p>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="submissions-section" id="organization-changes">
+            <div className="submissions-section__heading">
+              <div>
+                <h2>{isAdmin ? 'Organization update requests' : 'Your organization update requests'}</h2>
+                <p>{isAdmin ? 'Review proposed changes before they are applied to an approved organization.' : 'Track changes you have proposed to approved organizations.'}</p>
+              </div>
+              <span className="result-count">{roleChangeRequests.length} {roleChangeRequests.length === 1 ? 'request' : 'requests'}</span>
+            </div>
+            <div className="change-request-list">
+              {roleChangeRequests.length ? roleChangeRequests.map((request) => (
+                <OrganizationChangeCard key={request.id} request={request} isAdmin={isAdmin} onReview={onReviewOrganizationChangeRequest} />
+              )) : (
+                <div className="empty-state">
+                  <span>↻</span>
+                  <strong>No organization update requests</strong>
+                  <p>{isAdmin ? 'Organizer proposals for approved organizations will appear here.' : 'Use “Propose organization update” to suggest a change to an approved organization.'}</p>
+                </div>
+              )}
+            </div>
+          </section>
+          <footer className="workspace-footer">NotifiED <span>·</span> Campus information hub</footer>
+        </div>
+      </section>
+
+      {showNewSubmission && <NewSubmissionDialog email={email} onClose={() => setShowNewSubmission(false)} onSubmit={onAddSubmission} />}
+      {showOrganizationChangeDialog && (
+        <OrganizationChangeDialog
+          organizations={organizations}
+          pendingOrganizationIds={pendingOrganizationIds}
+          email={email}
+          onClose={() => setShowOrganizationChangeDialog(false)}
+          onSubmit={onAddOrganizationChangeRequest}
+        />
+      )}
+    </main>
+  )
+}
