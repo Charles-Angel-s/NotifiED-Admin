@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import {
   Workspace,
   starterOrganizations,
@@ -9,6 +9,7 @@ import {
   type DemoSubmission,
   type SubmissionStatus,
 } from './Workspace'
+import { getSupabaseClient } from './supabase'
 import './App.css'
 
 function BrandMark() {
@@ -47,34 +48,46 @@ function ArrowIcon() {
 }
 
 function App() {
-  const [selectedRole, setSelectedRole] = useState<DemoRole | null>(null)
-  const [signedInRole, setSignedInRole] = useState<DemoRole | null>(null)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
+  const [activeRole, setActiveRole] = useState<DemoRole | null>(null)
+  const [signedInEmail, setSignedInEmail] = useState('')
+  const [loadingRole, setLoadingRole] = useState<DemoRole | null>(null)
+  const [signInError, setSignInError] = useState('')
   const [submissions, setSubmissions] = useState<DemoSubmission[]>(starterSubmissions)
   const [organizations, setOrganizations] = useState<DemoOrganization[]>(starterOrganizations)
   const [organizationChangeRequests, setOrganizationChangeRequests] = useState<DemoOrganizationChangeRequest[]>([])
 
-  const role = signedInRole ?? selectedRole
-  const roleLabel = role === 'organizer' ? 'Organizer' : 'Admin'
-
   function chooseRole(nextRole: DemoRole) {
-    setSelectedRole(nextRole)
-    setSignedInRole(null)
+    void signInAndOpenWorkspace(nextRole)
   }
 
-  function handleSignIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!selectedRole) return
-    setPassword('')
-    setSignedInRole(selectedRole)
+  async function signInAndOpenWorkspace(nextRole: DemoRole) {
+    const { VITE_DEMO_EMAIL, VITE_DEMO_PASSWORD } = import.meta.env
+    if (!VITE_DEMO_EMAIL || !VITE_DEMO_PASSWORD) {
+      setSignInError('Add the Supabase URL, anon key, and demo credentials to the Admin app .env.local file.')
+      return
+    }
+
+    setLoadingRole(nextRole)
+    setSignInError('')
+    try {
+      const { data, error } = await getSupabaseClient().auth.signInWithPassword({
+        email: VITE_DEMO_EMAIL,
+        password: VITE_DEMO_PASSWORD,
+      })
+      if (error) throw error
+      setSignedInEmail(data.user.email ?? VITE_DEMO_EMAIL)
+      setActiveRole(nextRole)
+    } catch (error) {
+      setSignInError(error instanceof Error ? error.message : 'Could not sign in to the demo account.')
+    } finally {
+      setLoadingRole(null)
+    }
   }
 
-  function returnToRoleSelection() {
-    setSelectedRole(null)
-    setSignedInRole(null)
-    setPassword('')
+  async function returnToRoleSelection() {
+    await getSupabaseClient().auth.signOut()
+    setSignedInEmail('')
+    setActiveRole(null)
   }
 
   function addSubmission(submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) {
@@ -113,11 +126,11 @@ function App() {
       : item))
   }
 
-  if (signedInRole) {
+  if (activeRole) {
     return (
       <Workspace
-        role={signedInRole}
-        email={email}
+        role={activeRole}
+        email={signedInEmail}
         submissions={submissions}
         organizations={organizations}
         organizationChangeRequests={organizationChangeRequests}
@@ -175,120 +188,37 @@ function App() {
         </div>
 
         <div className="login-content" aria-live="polite">
-          {signedInRole ? (
-            <div className="signed-in-state">
-              <div className="success-mark" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none"><path d="m6.5 12.5 3.5 3.5 7.5-8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-              </div>
-              <p className="eyebrow">DEMO SIGN-IN COMPLETE</p>
-              <h2 id="login-title">You’re in as<br /><span>{roleLabel}</span></h2>
-              <p className="login-description">
-                This demo session is ready. You can switch roles any time while we build the campus information workflow.
-              </p>
-              <div className="session-card">
-                <div className="session-card__avatar">{role === 'organizer' ? 'O' : 'A'}</div>
-                <div>
-                  <strong>{roleLabel} demo account</strong>
-                  <span>{email || 'Signed in for this demonstration'}</span>
-                </div>
-                <span className="session-card__check" aria-label="Active">✓</span>
-              </div>
-              <button className="back-button" type="button" onClick={returnToRoleSelection}>
-                <span>←</span> Choose a different role
-              </button>
-            </div>
-          ) : selectedRole ? (
-            <>
-              <button className="back-button form-back-button" type="button" onClick={returnToRoleSelection}>
-                <span>←</span> Back to role selection
-              </button>
-              <p className="eyebrow">{selectedRole === 'organizer' ? 'ORGANIZER ACCESS' : 'ADMIN ACCESS'}</p>
-              <h2 id="login-title">Sign in as<br /><span>{roleLabel}</span></h2>
-              <p className="login-description">
-                Enter your account details to continue to the {roleLabel.toLowerCase()} portal.
-              </p>
+          <p className="eyebrow">WELCOME TO NOTIFIED</p>
+          <h2 id="login-title">Open a<br /><span>demo workspace</span></h2>
+          <p className="login-description">
+            Choose a workspace to explore the organizer and admin workflows.
+          </p>
 
-              <form className="login-form" onSubmit={handleSignIn}>
-                <label htmlFor="login-email">Email address</label>
-                <input
-                  id="login-email"
-                  name="email"
-                  type="email"
-                  autoComplete="username"
-                  placeholder={selectedRole === 'organizer' ? 'organizer@demo.local' : 'admin@demo.local'}
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                />
+          <div className="role-options" aria-label="Choose a demo workspace">
+            <button className="role-card" type="button" onClick={() => chooseRole('organizer')} disabled={loadingRole !== null}>
+              <span className="role-card__icon role-card__icon--organizer"><OrganizerIcon /></span>
+              <span className="role-card__copy">
+                <strong>{loadingRole === 'organizer' ? 'Signing in…' : 'Continue as Organizer'}</strong>
+                <span>Submit events and organization updates</span>
+              </span>
+              <span className="role-card__arrow"><ArrowIcon /></span>
+            </button>
+            <button className="role-card" type="button" onClick={() => chooseRole('admin')} disabled={loadingRole !== null}>
+              <span className="role-card__icon role-card__icon--admin"><AdminIcon /></span>
+              <span className="role-card__copy">
+                <strong>{loadingRole === 'admin' ? 'Signing in…' : 'Continue as Admin'}</strong>
+                <span>Review and approve campus submissions</span>
+              </span>
+              <span className="role-card__arrow"><ArrowIcon /></span>
+            </button>
+          </div>
 
-                <label htmlFor="login-password">Password</label>
-                <div className="password-field">
-                  <input
-                    id="login-password"
-                    name="password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    placeholder="Enter your password"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    required
-                  />
-                  <button
-                    type="button"
-                    className="password-toggle"
-                    onClick={() => setShowPassword((visible) => !visible)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? 'Hide' : 'Show'}
-                  </button>
-                </div>
-
-                <button className="submit-button" type="submit">
-                  Sign in as {roleLabel}
-                  <span aria-hidden="true">→</span>
-                </button>
-              </form>
-
-              <div className="demo-note">
-                <span className="demo-note__spark">✳</span>
-                <p><strong>Demo sign-in</strong> — any valid email and non-empty password works. Credentials stay local and aren’t checked.</p>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="eyebrow">WELCOME TO NOTIFIED</p>
-              <h2 id="login-title">Choose your<br /><span>sign-in role</span></h2>
-              <p className="login-description">
-                Choose a role to open its sign-in form. You’ll enter your email and password on the next screen.
-              </p>
-
-              <div className="role-options" aria-label="Choose a sign-in role">
-                <button className="role-card" type="button" onClick={() => chooseRole('organizer')}>
-                  <span className="role-card__icon role-card__icon--organizer"><OrganizerIcon /></span>
-                  <span className="role-card__copy">
-                    <strong>Continue as Organizer</strong>
-                    <span>Submit events and organization updates</span>
-                  </span>
-                  <span className="role-card__arrow"><ArrowIcon /></span>
-                </button>
-                <button className="role-card" type="button" onClick={() => chooseRole('admin')}>
-                  <span className="role-card__icon role-card__icon--admin"><AdminIcon /></span>
-                  <span className="role-card__copy">
-                    <strong>Continue as Admin</strong>
-                    <span>Review and approve campus submissions</span>
-                  </span>
-                  <span className="role-card__arrow"><ArrowIcon /></span>
-                </button>
-              </div>
-
-              <div className="demo-note">
-                <span className="demo-note__spark">✳</span>
-                <p><strong>Demo mode</strong> — choose a role, enter any valid email and non-empty password, and continue to its workspace.</p>
-              </div>
-            </>
-          )}
+          <div className="demo-note">
+            <span className="demo-note__spark">✳</span>
+            <p><strong>Demo mode</strong> — choose a workspace to sign in with the configured demo account.</p>
+          </div>
+          {signInError && <p className="sign-in-error" role="alert">{signInError}</p>}
         </div>
-
         <footer className="login-footer">
           <span>NotifiED · Campus, connected.</span>
           <span>Admin portal</span>

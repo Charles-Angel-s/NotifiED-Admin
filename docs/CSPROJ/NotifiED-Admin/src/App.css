@@ -449,6 +449,11 @@
   box-shadow: 0 12px 28px rgba(24, 52, 64, 0.08);
 }
 
+.role-card:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
 .role-card:focus-visible,
 .brand:focus-visible,
 .back-button:focus-visible {
@@ -542,6 +547,13 @@
 .demo-note strong {
   color: var(--campus-primary);
   font-weight: 700;
+}
+
+.sign-in-error {
+  margin: 12px 0 0;
+  color: #b42318;
+  font-size: 0.88rem;
+  line-height: 1.5;
 }
 
 .login-footer {
