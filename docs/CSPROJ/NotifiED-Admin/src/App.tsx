@@ -90,10 +90,73 @@ function App() {
     setActiveRole(null)
   }
 
-  function addSubmission(submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) {
+  async function addSubmission(submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) {
+    let id = `demo-${Date.now()}`
+    if (submission.kind === 'Organization' && submission.organizationDetails) {
+      const client = getSupabaseClient()
+      const { data: { user }, error: userError } = await client.auth.getUser()
+      if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
+
+      const details = submission.organizationDetails
+      const { data, error } = await client
+        .from('organization_submissions')
+        .insert({
+          submitted_by: user.id,
+          name: submission.title,
+          description: submission.description,
+          goals: details.goals,
+          category_id: details.categoryId,
+          school_id: details.schoolId,
+          logo_url: details.logoUrl || null,
+          status: 'pending',
+        })
+        .select('id')
+        .single()
+      if (error) throw error
+      id = data.id
+
+      if (details.contacts.length) {
+        const { error: contactsError } = await client.from('organization_submission_contacts').insert(
+          details.contacts.map((contact, index) => ({
+            submission_id: data.id,
+            name: contact.name || null,
+            position: contact.position || null,
+            email: contact.email,
+            phone: contact.phone || null,
+            sort_order: index,
+          })),
+        )
+        if (contactsError) throw contactsError
+      }
+
+      if (details.socialLinks.length) {
+        const { error: socialLinksError } = await client.from('organization_submission_social_links').insert(
+          details.socialLinks.map((link, index) => ({
+            submission_id: data.id,
+            platform: link.platform,
+            url: link.url,
+            sort_order: index,
+          })),
+        )
+        if (socialLinksError) throw socialLinksError
+      }
+
+      if (details.officers.length) {
+        const { error: officerError } = await client.from('organization_submission_officers').insert(
+          details.officers.map((officer) => ({
+            submission_id: data.id,
+            student_id: null,
+            name: officer.name,
+            position: officer.position,
+          })),
+        )
+        if (officerError) throw officerError
+      }
+    }
+
     setSubmissions((current) => [{
       ...submission,
-      id: `demo-${Date.now()}`,
+      id,
       submittedAt: 'Just now',
       status: 'Pending',
     }, ...current])

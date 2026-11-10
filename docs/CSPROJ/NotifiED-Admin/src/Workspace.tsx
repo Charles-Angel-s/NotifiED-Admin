@@ -1,4 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { getSupabaseClient } from './supabase'
 import './Workspace.css'
 
 export type DemoRole = 'organizer' | 'admin'
@@ -25,13 +26,25 @@ export interface DemoOrganizationOfficer {
   name: string
   position: string
 }
+export interface DemoOrganizationContact {
+  name: string
+  position: string
+  email: string
+  phone: string
+}
+export interface DemoOrganizationSocialLink {
+  platform: string
+  url: string
+}
 export interface DemoOrganizationDetails {
   goals: string
   category: string
+  categoryId: number
   school: string
+  schoolId: number | null
   logoUrl: string
-  contactEmail: string
-  socialUrl: string
+  contacts: DemoOrganizationContact[]
+  socialLinks: DemoOrganizationSocialLink[]
   officers: DemoOrganizationOfficer[]
 }
 export interface OrganizationFields {
@@ -41,9 +54,10 @@ export interface OrganizationFields {
   category: string
   school: string
   logoUrl: string
-  contactEmail: string
-  socialUrl: string
+  contacts: DemoOrganizationContact[]
+  socialLinks: DemoOrganizationSocialLink[]
 }
+type OrganizationScalarField = Exclude<keyof OrganizationFields, 'contacts' | 'socialLinks'>
 export interface DemoOrganization {
   id: string
   fields: OrganizationFields
@@ -128,8 +142,8 @@ export const starterOrganizations: DemoOrganization[] = [
       category: 'Arts and Culture',
       school: 'SOMA',
       logoUrl: '',
-      contactEmail: 'arts@demo.local',
-      socialUrl: '',
+      contacts: [{ name: '', position: '', email: 'arts@demo.local', phone: '' }],
+      socialLinks: [],
     },
   },
   {
@@ -141,8 +155,8 @@ export const starterOrganizations: DemoOrganization[] = [
       category: 'Community Service',
       school: '',
       logoUrl: '',
-      contactEmail: 'service@demo.local',
-      socialUrl: '',
+      contacts: [{ name: '', position: '', email: 'service@demo.local', phone: '' }],
+      socialLinks: [],
     },
   },
 ]
@@ -154,7 +168,7 @@ type WorkspaceProps = {
   organizations: DemoOrganization[]
   organizationChangeRequests: DemoOrganizationChangeRequest[]
   onSignOut: () => void
-  onAddSubmission: (submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => void
+  onAddSubmission: (submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onReviewSubmission: (id: string, status: SubmissionStatus, reviewNote?: string) => void
   onAddOrganizationChangeRequest: (request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) => void
   onReviewOrganizationChangeRequest: (id: string, status: SubmissionStatus, reviewNote?: string) => void
@@ -224,7 +238,7 @@ function SubmissionCard({
           <>
             <div className="event-details-summary organization-details-summary">
               <span><strong>Category</strong>{submission.organizationDetails.category}</span>
-              <span><strong>Contact</strong>{submission.organizationDetails.contactEmail}</span>
+              <span><strong>Contacts</strong>{submission.organizationDetails.contacts.map((contact) => contact.email).join(', ')}</span>
               {submission.organizationDetails.school && <span><strong>School</strong>{submission.organizationDetails.school}</span>}
             </div>
             <details className="event-details-more">
@@ -232,8 +246,9 @@ function SubmissionCard({
               <dl>
                 <div><dt>Goals</dt><dd>{submission.organizationDetails.goals}</dd></div>
                 <div><dt>School</dt><dd>{submission.organizationDetails.school || 'Not specified'}</dd></div>
-                <div><dt>Social link</dt><dd>{submission.organizationDetails.socialUrl || 'Not specified'}</dd></div>
-                <div><dt>Logo URL</dt><dd>{submission.organizationDetails.logoUrl || 'Not specified'}</dd></div>
+                <div><dt>Contacts</dt><dd>{submission.organizationDetails.contacts.map((contact) => [contact.name, contact.position, contact.email, contact.phone].filter(Boolean).join(' · ')).join('; ') || 'None listed'}</dd></div>
+                <div><dt>Social links</dt><dd>{submission.organizationDetails.socialLinks.map((link) => `${link.platform}: ${link.url}`).join('; ') || 'None listed'}</dd></div>
+                <div><dt>Logo picture</dt><dd>{submission.organizationDetails.logoUrl || 'Not specified'}</dd></div>
                 <div><dt>Initial officers</dt><dd>{submission.organizationDetails.officers.length ? submission.organizationDetails.officers.map((officer) => `${officer.name} — ${officer.position}`).join('; ') : 'None listed'}</dd></div>
               </dl>
             </details>
@@ -269,21 +284,25 @@ function NewSubmissionDialog({
   onClose,
   onSubmit,
   email,
+  initialKind,
 }: {
   onClose: () => void
   onSubmit: WorkspaceProps['onAddSubmission']
   email: string
+  initialKind: SubmissionKind
 }) {
-  const [kind, setKind] = useState<SubmissionKind>('Event')
+  const [kind, setKind] = useState<SubmissionKind>(initialKind)
   const [title, setTitle] = useState('')
   const [organization, setOrganization] = useState('')
   const [description, setDescription] = useState('')
   const [organizationGoals, setOrganizationGoals] = useState('')
   const [organizationCategory, setOrganizationCategory] = useState('')
   const [organizationSchool, setOrganizationSchool] = useState('')
-  const [organizationLogoUrl, setOrganizationLogoUrl] = useState('')
-  const [organizationContactEmail, setOrganizationContactEmail] = useState('')
-  const [organizationSocialUrl, setOrganizationSocialUrl] = useState('')
+  const [organizationLogoFile, setOrganizationLogoFile] = useState<File | null>(null)
+  const [organizationContacts, setOrganizationContacts] = useState<Array<DemoOrganizationContact & { id: number }>>([
+    { id: 1, name: '', position: '', email: '', phone: '' },
+  ])
+  const [organizationSocialLinks, setOrganizationSocialLinks] = useState<Array<DemoOrganizationSocialLink & { id: number }>>([])
   const [officers, setOfficers] = useState<Array<{ id: number; name: string; position: string }>>([])
   const [eventType, setEventType] = useState<'organization' | 'general'>('organization')
   const [category, setCategory] = useState('')
@@ -301,6 +320,10 @@ function NewSubmissionDialog({
   const [eligiblePrograms, setEligiblePrograms] = useState<string[]>([])
   const [eligibleYearLevels, setEligibleYearLevels] = useState<number[]>([])
   const [formError, setFormError] = useState('')
+  const [lookupError, setLookupError] = useState('')
+  const [categoryOptions, setCategoryOptions] = useState<Array<{ id: number; name: string }>>([])
+  const [schoolOptions, setSchoolOptions] = useState<Array<{ id: number; code: string; name: string }>>([])
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const demoOrganizations = ['Arts and Media Society', 'Community Service Club', 'Student Council']
   const demoPrograms = ['BSARCH', 'BSCS', 'BSIT', 'ACT', 'BSCE', 'BSA', 'BMMA']
@@ -316,8 +339,35 @@ function NewSubmissionDialog({
       : [...current, value])
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    let isCurrent = true
+    async function loadLookups() {
+      try {
+        const client = getSupabaseClient()
+        const [{ data: categories, error: categoryError }, { data: schools, error: schoolError }] = await Promise.all([
+          client.from('organization_categories').select('id, name').order('name'),
+          client.from('schools').select('id, code, name').order('name'),
+        ])
+        if (categoryError) throw categoryError
+        if (schoolError) throw schoolError
+        if (isCurrent) {
+          setCategoryOptions(categories ?? [])
+          setSchoolOptions(schools ?? [])
+          setLookupError('')
+        }
+      } catch (error) {
+        if (isCurrent) setLookupError(error instanceof Error ? error.message : 'Could not load organization categories and schools.')
+      }
+    }
+    void loadLookups()
+    return () => { isCurrent = false }
+  }, [])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    setFormError('')
+    setIsSubmitting(true)
+    try {
     if (kind === 'Event') {
       const start = new Date(startDateTime)
       const end = new Date(endDateTime)
@@ -353,20 +403,55 @@ function NewSubmissionDialog({
         eligiblePrograms,
         eligibleYearLevels,
       }
-      onSubmit({ kind, title: title.trim(), organization: hostLabel, description: description.trim(), submittedBy: email, eventDetails })
+      await onSubmit({ kind, title: title.trim(), organization: hostLabel, description: description.trim(), submittedBy: email, eventDetails })
     } else {
+      const categoryOption = categoryOptions.find((option) => String(option.id) === organizationCategory)
+      const schoolOption = schoolOptions.find((option) => String(option.id) === organizationSchool)
+      if (!categoryOption) {
+        setFormError('Choose a category from the database before submitting.')
+        return
+      }
+      let logoUrl = ''
+      if (organizationLogoFile) {
+        const client = getSupabaseClient()
+        const { data: { user }, error: userError } = await client.auth.getUser()
+        if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
+        const extension = organizationLogoFile.name.split('.').pop()?.toLowerCase() || 'png'
+        const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`
+        const { error: uploadError } = await client.storage
+          .from('organization-logos')
+          .upload(filePath, organizationLogoFile, { contentType: organizationLogoFile.type, upsert: false })
+        if (uploadError) throw new Error(`Logo upload failed: ${uploadError.message}. Check the organization-logos Storage bucket and upload policy.`)
+        logoUrl = client.storage.from('organization-logos').getPublicUrl(filePath).data.publicUrl
+      }
+
       const organizationDetails: DemoOrganizationDetails = {
         goals: organizationGoals.trim(),
-        category: organizationCategory,
-        school: organizationSchool,
-        logoUrl: organizationLogoUrl.trim(),
-        contactEmail: organizationContactEmail.trim(),
-        socialUrl: organizationSocialUrl.trim(),
+        category: categoryOption.name,
+        categoryId: categoryOption.id,
+        school: schoolOption?.name ?? '',
+        schoolId: schoolOption?.id ?? null,
+        logoUrl,
+        contacts: organizationContacts.map((contact) => ({
+          name: contact.name.trim(),
+          position: contact.position.trim(),
+          email: contact.email.trim(),
+          phone: contact.phone.trim(),
+        })),
+        socialLinks: organizationSocialLinks.map((link) => ({
+          platform: link.platform.trim(),
+          url: link.url.trim(),
+        })),
         officers: officers.map(({ name, position }) => ({ name: name.trim(), position: position.trim() })),
       }
-      onSubmit({ kind, title: title.trim(), organization: title.trim(), description: description.trim(), submittedBy: email, organizationDetails })
+      await onSubmit({ kind, title: title.trim(), organization: title.trim(), description: description.trim(), submittedBy: email, organizationDetails })
     }
     onClose()
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not submit this proposal.')
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
@@ -380,7 +465,8 @@ function NewSubmissionDialog({
           <button className="icon-button" type="button" onClick={onClose} aria-label="Close form">×</button>
         </div>
         <p className="dialog-intro">{kind === 'Event' ? 'Enter the event details for campus review. You can track its status in your workspace.' : 'Share your organization details with the campus review team.'}</p>
-        <form className="submission-form" onSubmit={submit}>
+        {lookupError && kind === 'Organization' && <p className="form-error" role="alert">Could not load form choices: {lookupError}</p>}
+        <form className="submission-form" onSubmit={submit} aria-busy={isSubmitting}>
           <label htmlFor="submission-kind">Submission type</label>
           <select id="submission-kind" value={kind} onChange={(event) => setKind(event.target.value as SubmissionKind)}>
             <option>Organization</option>
@@ -400,31 +486,89 @@ function NewSubmissionDialog({
               <div className="form-two-columns">
                 <div>
                   <label htmlFor="organization-category">Category</label>
-                  <select id="organization-category" value={organizationCategory} onChange={(event) => setOrganizationCategory(event.target.value)} required>
+                  <select id="organization-category" value={organizationCategory} onChange={(event) => setOrganizationCategory(event.target.value)} required disabled={!categoryOptions.length}>
                     <option value="">Choose a category</option>
-                    <option>Academic</option><option>Sports</option><option>Arts and Culture</option><option>Community Service</option><option>Special Interest</option>
+                    {categoryOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
                   </select>
                 </div>
                 <div>
                   <label htmlFor="organization-school">School <span className="optional-label">Optional</span></label>
                   <select id="organization-school" value={organizationSchool} onChange={(event) => setOrganizationSchool(event.target.value)}>
                     <option value="">All schools / not specified</option>
-                    <option value="SHS">Senior High School</option><option value="SOAR">School of Architecture</option><option value="SOCIT">School of Computing and Information Technology</option><option value="SOE">School of Engineering</option><option value="SOM">School of Management</option><option value="SOMA">School of Multimedia and Arts</option><option value="GS">Graduate School</option>
+                    {schoolOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
                   </select>
                 </div>
               </div>
 
-              <label htmlFor="organization-contact">Contact email</label>
-              <input id="organization-contact" type="email" value={organizationContactEmail} onChange={(event) => setOrganizationContactEmail(event.target.value)} placeholder="organization@school.edu" required />
+              <fieldset className="choice-fieldset">
+                <legend>Contacts</legend>
+                <p className="field-help">Add one or more organization contacts. Each contact needs an email address.</p>
+                {organizationContacts.map((contact, index) => (
+                  <div className="officer-row" key={contact.id}>
+                    <strong className="field-subheading">Contact {index + 1}</strong>
+                    <div className="form-two-columns">
+                      <div>
+                        <label htmlFor={`org-contact-name-${contact.id}`}>Name <span className="optional-label">Optional</span></label>
+                        <input id={`org-contact-name-${contact.id}`} value={contact.name} onChange={(event) => setOrganizationContacts((current) => current.map((item) => item.id === contact.id ? { ...item, name: event.target.value } : item))} />
+                      </div>
+                      <div>
+                        <label htmlFor={`org-contact-position-${contact.id}`}>Position <span className="optional-label">Optional</span></label>
+                        <input id={`org-contact-position-${contact.id}`} value={contact.position} onChange={(event) => setOrganizationContacts((current) => current.map((item) => item.id === contact.id ? { ...item, position: event.target.value } : item))} placeholder="e.g. Secretary" />
+                      </div>
+                    </div>
+                    <div className="form-two-columns">
+                      <div>
+                        <label htmlFor={`org-contact-email-${contact.id}`}>Email</label>
+                        <input id={`org-contact-email-${contact.id}`} type="email" value={contact.email} onChange={(event) => setOrganizationContacts((current) => current.map((item) => item.id === contact.id ? { ...item, email: event.target.value } : item))} placeholder="contact@school.edu" required />
+                      </div>
+                      <div>
+                        <label htmlFor={`org-contact-phone-${contact.id}`}>Phone <span className="optional-label">Optional</span></label>
+                        <input id={`org-contact-phone-${contact.id}`} type="tel" value={contact.phone} onChange={(event) => setOrganizationContacts((current) => current.map((item) => item.id === contact.id ? { ...item, phone: event.target.value } : item))} />
+                      </div>
+                    </div>
+                    {organizationContacts.length > 1 && <button className="remove-officer" type="button" onClick={() => setOrganizationContacts((current) => current.filter((item) => item.id !== contact.id))}>Remove contact</button>}
+                  </div>
+                ))}
+                <button className="add-officer" type="button" onClick={() => setOrganizationContacts((current) => [...current, { id: Date.now(), name: '', position: '', email: '', phone: '' }])}>＋ Add contact</button>
+              </fieldset>
 
               <div className="form-two-columns">
                 <div>
-                  <label htmlFor="organization-logo">Logo URL <span className="optional-label">Optional</span></label>
-                  <input id="organization-logo" type="url" value={organizationLogoUrl} onChange={(event) => setOrganizationLogoUrl(event.target.value)} placeholder="https://example.com/logo.png" />
+                  <label htmlFor="organization-logo">Logo picture <span className="optional-label">Optional</span></label>
+                  <input
+                    id="organization-logo"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null
+                      if (file && file.size > 5 * 1024 * 1024) {
+                        setFormError('Choose a logo image smaller than 5 MB.')
+                        event.target.value = ''
+                        setOrganizationLogoFile(null)
+                        return
+                      }
+                      setFormError('')
+                      setOrganizationLogoFile(file)
+                    }}
+                  />
+                  <span className="field-help">PNG, JPG, or WebP, up to 5 MB. Uploaded to the organization-logos bucket.</span>
                 </div>
                 <div>
-                  <label htmlFor="organization-social">Social link <span className="optional-label">Optional</span></label>
-                  <input id="organization-social" type="url" value={organizationSocialUrl} onChange={(event) => setOrganizationSocialUrl(event.target.value)} placeholder="https://social.example/club" />
+                  <label>Social links <span className="optional-label">Optional</span></label>
+                  <p className="field-help">Add any social accounts the organization uses.</p>
+                  {organizationSocialLinks.map((link, index) => (
+                    <div className="officer-row" key={link.id}>
+                      <label htmlFor={`org-social-platform-${link.id}`}>Platform {index + 1}</label>
+                      <select id={`org-social-platform-${link.id}`} value={link.platform} onChange={(event) => setOrganizationSocialLinks((current) => current.map((item) => item.id === link.id ? { ...item, platform: event.target.value } : item))} required>
+                        <option value="">Choose a platform</option>
+                        <option>Instagram</option><option>TikTok</option><option>Facebook</option><option>YouTube</option><option>LinkedIn</option><option>X</option><option>Website</option><option>Other</option>
+                      </select>
+                      <label htmlFor={`org-social-url-${link.id}`}>Link</label>
+                      <input id={`org-social-url-${link.id}`} type="url" value={link.url} onChange={(event) => setOrganizationSocialLinks((current) => current.map((item) => item.id === link.id ? { ...item, url: event.target.value } : item))} placeholder="https://" required />
+                      <button className="remove-officer" type="button" onClick={() => setOrganizationSocialLinks((current) => current.filter((item) => item.id !== link.id))}>Remove link</button>
+                    </div>
+                  ))}
+                  <button className="add-officer" type="button" onClick={() => setOrganizationSocialLinks((current) => [...current, { id: Date.now(), platform: '', url: '' }])}>＋ Add social link</button>
                 </div>
               </div>
 
@@ -570,7 +714,7 @@ function NewSubmissionDialog({
 
           <div className="dialog-actions">
             <button className="button button--quiet" type="button" onClick={onClose}>Cancel</button>
-            <button className="button button--primary" type="submit">Send for review <span aria-hidden="true">→</span></button>
+            <button className="button button--primary" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Submitting…' : 'Send for review'}</button>
           </div>
         </form>
       </section>
@@ -594,7 +738,7 @@ function OrganizationChangeDialog({
   const firstOrganization = organizations[0]
   const [organizationId, setOrganizationId] = useState(firstOrganization?.id ?? '')
   const [values, setValues] = useState<OrganizationFields>(firstOrganization?.fields ?? {
-    name: '', description: '', goals: '', category: '', school: '', logoUrl: '', contactEmail: '', socialUrl: '',
+    name: '', description: '', goals: '', category: '', school: '', logoUrl: '', contacts: [], socialLinks: [],
   })
   const [error, setError] = useState('')
   const selectedOrganization = organizations.find((organization) => organization.id === organizationId)
@@ -608,7 +752,7 @@ function OrganizationChangeDialog({
     setError('')
   }
 
-  function updateField(field: keyof OrganizationFields, value: string) {
+  function updateField(field: OrganizationScalarField, value: string) {
     setValues((current) => ({ ...current, [field]: value }))
     setError('')
   }
@@ -622,9 +766,15 @@ function OrganizationChangeDialog({
     }
 
     const proposed: Partial<OrganizationFields> = {}
-    for (const field of Object.keys(values) as Array<keyof OrganizationFields>) {
+    for (const field of ['name', 'description', 'goals', 'category', 'school', 'logoUrl'] as OrganizationScalarField[]) {
       const nextValue = values[field].trim()
       if (nextValue && nextValue !== selectedOrganization.fields[field]) proposed[field] = nextValue
+    }
+    if (JSON.stringify(values.contacts) !== JSON.stringify(selectedOrganization.fields.contacts)) {
+      proposed.contacts = values.contacts
+    }
+    if (JSON.stringify(values.socialLinks) !== JSON.stringify(selectedOrganization.fields.socialLinks)) {
+      proposed.socialLinks = values.socialLinks
     }
     if (Object.keys(proposed).length === 0) {
       setError('Change at least one field before sending the request.')
@@ -688,8 +838,24 @@ function OrganizationChangeDialog({
               </div>
             </div>
 
-            <label htmlFor="change-contact-email">Contact email</label>
-            <input id="change-contact-email" type="email" value={values.contactEmail} onChange={(event) => updateField('contactEmail', event.target.value)} required />
+            <fieldset className="choice-fieldset">
+              <legend>Proposed contacts</legend>
+              <p className="field-help">Submitting this list replaces the current contact list after admin approval.</p>
+              {values.contacts.map((contact, index) => (
+                <div className="officer-row" key={`change-contact-${index}`}>
+                  <div className="form-two-columns">
+                    <div><label htmlFor={`change-contact-name-${index}`}>Name</label><input id={`change-contact-name-${index}`} value={contact.name} onChange={(event) => setValues((current) => ({ ...current, contacts: current.contacts.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) }))} /></div>
+                    <div><label htmlFor={`change-contact-position-${index}`}>Position</label><input id={`change-contact-position-${index}`} value={contact.position} onChange={(event) => setValues((current) => ({ ...current, contacts: current.contacts.map((item, itemIndex) => itemIndex === index ? { ...item, position: event.target.value } : item) }))} /></div>
+                  </div>
+                  <div className="form-two-columns">
+                    <div><label htmlFor={`change-contact-email-${index}`}>Email</label><input id={`change-contact-email-${index}`} type="email" value={contact.email} onChange={(event) => setValues((current) => ({ ...current, contacts: current.contacts.map((item, itemIndex) => itemIndex === index ? { ...item, email: event.target.value } : item) }))} required /></div>
+                    <div><label htmlFor={`change-contact-phone-${index}`}>Phone</label><input id={`change-contact-phone-${index}`} type="tel" value={contact.phone} onChange={(event) => setValues((current) => ({ ...current, contacts: current.contacts.map((item, itemIndex) => itemIndex === index ? { ...item, phone: event.target.value } : item) }))} /></div>
+                  </div>
+                  <button className="remove-officer" type="button" onClick={() => setValues((current) => ({ ...current, contacts: current.contacts.filter((_, itemIndex) => itemIndex !== index) }))}>Remove contact</button>
+                </div>
+              ))}
+              <button className="add-officer" type="button" onClick={() => setValues((current) => ({ ...current, contacts: [...current.contacts, { name: '', position: '', email: '', phone: '' }] }))}>＋ Add contact</button>
+            </fieldset>
 
             <div className="form-two-columns">
               <div>
@@ -697,8 +863,20 @@ function OrganizationChangeDialog({
                 <input id="change-logo" type="url" value={values.logoUrl} onChange={(event) => updateField('logoUrl', event.target.value)} />
               </div>
               <div>
-                <label htmlFor="change-social">Social link <span className="optional-label">Optional</span></label>
-                <input id="change-social" type="url" value={values.socialUrl} onChange={(event) => updateField('socialUrl', event.target.value)} />
+                <label>Social links <span className="optional-label">Optional</span></label>
+                <p className="field-help">Submitting this list replaces the current social links after admin approval.</p>
+                {values.socialLinks.map((link, index) => (
+                  <div className="officer-row" key={`change-social-${index}`}>
+                    <label htmlFor={`change-social-platform-${index}`}>Platform</label>
+                    <select id={`change-social-platform-${index}`} value={link.platform} onChange={(event) => setValues((current) => ({ ...current, socialLinks: current.socialLinks.map((item, itemIndex) => itemIndex === index ? { ...item, platform: event.target.value } : item) }))} required>
+                      <option value="">Choose a platform</option><option>Instagram</option><option>TikTok</option><option>Facebook</option><option>YouTube</option><option>LinkedIn</option><option>X</option><option>Website</option><option>Other</option>
+                    </select>
+                    <label htmlFor={`change-social-url-${index}`}>Link</label>
+                    <input id={`change-social-url-${index}`} type="url" value={link.url} onChange={(event) => setValues((current) => ({ ...current, socialLinks: current.socialLinks.map((item, itemIndex) => itemIndex === index ? { ...item, url: event.target.value } : item) }))} required />
+                    <button className="remove-officer" type="button" onClick={() => setValues((current) => ({ ...current, socialLinks: current.socialLinks.filter((_, itemIndex) => itemIndex !== index) }))}>Remove link</button>
+                  </div>
+                ))}
+                <button className="add-officer" type="button" onClick={() => setValues((current) => ({ ...current, socialLinks: [...current.socialLinks, { platform: '', url: '' }] }))}>＋ Add social link</button>
               </div>
             </div>
 
@@ -715,6 +893,20 @@ function OrganizationChangeDialog({
   )
 }
 
+function formatOrganizationField(field: keyof OrganizationFields, value: OrganizationFields[keyof OrganizationFields] | undefined) {
+  if (field === 'contacts') {
+    return ((value as DemoOrganizationContact[] | undefined) ?? [])
+      .map((contact) => [contact.name, contact.position, contact.email, contact.phone].filter(Boolean).join(' · '))
+      .join('; ') || 'None listed'
+  }
+  if (field === 'socialLinks') {
+    return ((value as DemoOrganizationSocialLink[] | undefined) ?? [])
+      .map((link) => `${link.platform}: ${link.url}`)
+      .join('; ') || 'None listed'
+  }
+  return (value as string | undefined) || '—'
+}
+
 function OrganizationChangeCard({
   request,
   isAdmin,
@@ -727,7 +919,7 @@ function OrganizationChangeCard({
   const [showReasonField, setShowReasonField] = useState(false)
   const [reason, setReason] = useState('')
   const fieldLabels: Record<keyof OrganizationFields, string> = {
-    name: 'Name', description: 'Description', goals: 'Goals', category: 'Category', school: 'School', logoUrl: 'Logo URL', contactEmail: 'Contact email', socialUrl: 'Social link',
+    name: 'Name', description: 'Description', goals: 'Goals', category: 'Category', school: 'School', logoUrl: 'Logo URL', contacts: 'Contacts', socialLinks: 'Social links',
   }
 
   function reject(event: FormEvent<HTMLFormElement>) {
@@ -754,9 +946,9 @@ function OrganizationChangeCard({
         {(Object.keys(request.proposed) as Array<keyof OrganizationFields>).map((field) => (
           <div className="change-request-diff__row" key={field}>
             <strong>{fieldLabels[field]}</strong>
-            <span>{request.current[field] || '—'}</span>
+            <span>{formatOrganizationField(field, request.current[field])}</span>
             <span aria-hidden="true">→</span>
-            <span>{request.proposed[field] || '—'}</span>
+            <span>{formatOrganizationField(field, request.proposed[field])}</span>
           </div>
         ))}
       </div>
@@ -793,6 +985,7 @@ export function Workspace({
 }: WorkspaceProps) {
   const [filter, setFilter] = useState<Filter>(role === 'admin' ? 'Pending' : 'All')
   const [showNewSubmission, setShowNewSubmission] = useState(false)
+  const [newSubmissionKind, setNewSubmissionKind] = useState<SubmissionKind>('Event')
   const [showOrganizationChangeDialog, setShowOrganizationChangeDialog] = useState(false)
   const isAdmin = role === 'admin'
   const roleSubmissions = isAdmin ? submissions : submissions.filter((submission) => submission.submittedBy.toLowerCase() === email.toLowerCase())
@@ -866,7 +1059,8 @@ export function Workspace({
             {!isAdmin && (
               <div className="workspace-heading__actions">
                 <button className="button button--secondary new-submission-button" type="button" onClick={() => setShowOrganizationChangeDialog(true)}>Propose organization update</button>
-                <button className="button button--primary new-submission-button" type="button" onClick={() => setShowNewSubmission(true)}><span>＋</span> Submit an event</button>
+                <button className="button button--secondary new-submission-button" type="button" onClick={() => { setNewSubmissionKind('Organization'); setShowNewSubmission(true) }}>Create a new organization</button>
+                <button className="button button--primary new-submission-button" type="button" onClick={() => { setNewSubmissionKind('Event'); setShowNewSubmission(true) }}><span>＋</span> Submit an event</button>
               </div>
             )}
           </div>
@@ -947,7 +1141,7 @@ export function Workspace({
         </div>
       </section>
 
-      {showNewSubmission && <NewSubmissionDialog email={email} onClose={() => setShowNewSubmission(false)} onSubmit={onAddSubmission} />}
+      {showNewSubmission && <NewSubmissionDialog email={email} initialKind={newSubmissionKind} onClose={() => setShowNewSubmission(false)} onSubmit={onAddSubmission} />}
       {showOrganizationChangeDialog && (
         <OrganizationChangeDialog
           organizations={organizations}
