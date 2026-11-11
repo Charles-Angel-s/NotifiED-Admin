@@ -179,6 +179,7 @@ type WorkspaceProps = {
   organizationChangeRequests: DemoOrganizationChangeRequest[]
   onSignOut: () => void
   onAddSubmission: (submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
+  onResubmitOrganizationSubmission: (id: string, submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onReviewSubmission: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
   onAddOrganizationChangeRequest: (request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onReviewOrganizationChangeRequest: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
@@ -201,10 +202,12 @@ function SubmissionCard({
   submission,
   isAdmin,
   onReview,
+  onEdit,
   defaultReviewerName,
 }: {
   submission: DemoSubmission
   isAdmin: boolean
+  onEdit: WorkspaceProps['onEditOrganizationSubmission']
   defaultReviewerName: string
   onReview: WorkspaceProps['onReviewSubmission']
 }) {
@@ -303,6 +306,11 @@ function SubmissionCard({
         {submission.reviewNote && (
           <div className="review-note"><strong>{submission.reviewerName ? `${submission.reviewerName}:` : 'Review note:'}</strong> {submission.reviewNote}</div>
         )}
+        {!isAdmin && submission.kind === 'Organization' && submission.status === 'Needs changes' && submission.organizationDetails && (
+          <div className="review-actions">
+            <button className="button button--revision" type="button" onClick={() => onEdit(submission)}>Edit and resubmit</button>
+          </div>
+        )}
         {isAdmin && submission.status === 'Pending' && (
           <>
             <div className="review-actions">
@@ -358,29 +366,41 @@ function SubmissionCard({
 function NewSubmissionDialog({
   onClose,
   onSubmit,
+  onResubmit,
   email,
   initialKind,
   organizations,
+  editingSubmission,
 }: {
   onClose: () => void
   onSubmit: WorkspaceProps['onAddSubmission']
+  onResubmit: WorkspaceProps['onResubmitOrganizationSubmission']
   email: string
   initialKind: SubmissionKind
   organizations: DemoOrganization[]
+  editingSubmission?: DemoSubmission
 }) {
-  const [kind, setKind] = useState<SubmissionKind>(initialKind)
-  const [title, setTitle] = useState('')
+  const editingDetails = editingSubmission?.organizationDetails
+  const [kind, setKind] = useState<SubmissionKind>(editingSubmission ? 'Organization' : initialKind)
+  const [title, setTitle] = useState(editingSubmission?.title ?? '')
   const [organization, setOrganization] = useState('')
-  const [description, setDescription] = useState('')
-  const [organizationGoals, setOrganizationGoals] = useState('')
-  const [organizationCategory, setOrganizationCategory] = useState('')
-  const [organizationSchool, setOrganizationSchool] = useState('')
+  const [description, setDescription] = useState(editingSubmission?.description ?? '')
+  const [organizationGoals, setOrganizationGoals] = useState(editingDetails?.goals ?? '')
+  const [organizationCategory, setOrganizationCategory] = useState(editingDetails ? String(editingDetails.categoryId) : '')
+  const [organizationSchool, setOrganizationSchool] = useState(editingDetails?.schoolId ? String(editingDetails.schoolId) : '')
+  const [existingOrganizationLogoUrl, setExistingOrganizationLogoUrl] = useState(editingDetails?.logoUrl ?? '')
   const [organizationLogoFile, setOrganizationLogoFile] = useState<File | null>(null)
-  const [organizationContacts, setOrganizationContacts] = useState<Array<DemoOrganizationContact & { id: number }>>([
-    { id: 1, name: '', position: '', email: '', phone: '' },
-  ])
-  const [organizationSocialLinks, setOrganizationSocialLinks] = useState<Array<DemoOrganizationSocialLink & { id: number }>>([])
-  const [officers, setOfficers] = useState<Array<{ id: number; name: string; position: string }>>([])
+  const [organizationContacts, setOrganizationContacts] = useState<Array<DemoOrganizationContact & { id: number }>>(
+    editingDetails?.contacts.length
+      ? editingDetails.contacts.map((contact, id) => ({ ...contact, id: id + 1 }))
+      : [{ id: 1, name: '', position: '', email: '', phone: '' }],
+  )
+  const [organizationSocialLinks, setOrganizationSocialLinks] = useState<Array<DemoOrganizationSocialLink & { id: number }>>(
+    editingDetails?.socialLinks.map((link, id) => ({ ...link, id: id + 1 })) ?? [],
+  )
+  const [officers, setOfficers] = useState<Array<{ id: number; name: string; position: string }>>(
+    editingDetails?.officers.map((officer, id) => ({ ...officer, id: id + 1 })) ?? [],
+  )
   const [eventType, setEventType] = useState<'organization' | 'general'>('organization')
   const [category, setCategory] = useState('')
   const [venue, setVenue] = useState('Auditorium')
@@ -499,7 +519,7 @@ function NewSubmissionDialog({
         setFormError('Choose a category from the database before submitting.')
         return
       }
-      let logoUrl = ''
+      let logoUrl = existingOrganizationLogoUrl
       if (organizationLogoFile) {
         const client = getSupabaseClient()
         const { data: { user }, error: userError } = await client.auth.getUser()
@@ -532,7 +552,12 @@ function NewSubmissionDialog({
         })),
         officers: officers.map(({ name, position }) => ({ name: name.trim(), position: position.trim() })),
       }
-      await onSubmit({ kind, title: title.trim(), organization: title.trim(), description: description.trim(), submittedBy: email, organizationDetails })
+      const draft = { kind, title: title.trim(), organization: title.trim(), description: description.trim(), submittedBy: email, organizationDetails }
+      if (editingSubmission) {
+        await onResubmit(editingSubmission.id, draft)
+      } else {
+        await onSubmit(draft)
+      }
     }
     onClose()
     } catch (error) {
@@ -548,18 +573,23 @@ function NewSubmissionDialog({
         <div className="dialog-heading">
           <div>
             <p className="eyebrow">ORGANIZER WORKSPACE</p>
-            <h2 id="new-submission-title">{kind === 'Event' ? 'New event submission' : 'New organization proposal'}</h2>
+            <h2 id="new-submission-title">{editingSubmission ? 'Revise organization proposal' : kind === 'Event' ? 'New event submission' : 'New organization proposal'}</h2>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="Close form">×</button>
         </div>
-        <p className="dialog-intro">{kind === 'Event' ? 'Enter the event details for campus review. You can track its status in your workspace.' : 'Share your organization details with the campus review team.'}</p>
+        <p className="dialog-intro">{editingSubmission ? 'Update the requested details and send this submission back to the review queue.' : kind === 'Event' ? 'Enter the event details for campus review. You can track its status in your workspace.' : 'Share your organization details with the campus review team.'}</p>
+        {editingSubmission?.reviewNote && <div className="review-note"><strong>{editingSubmission.reviewerName ? `${editingSubmission.reviewerName} requested changes:` : 'Admin requested changes:'}</strong> {editingSubmission.reviewNote}</div>}
         {lookupError && kind === 'Organization' && <p className="form-error" role="alert">Could not load form choices: {lookupError}</p>}
         <form className="submission-form" onSubmit={submit} aria-busy={isSubmitting}>
-          <label htmlFor="submission-kind">Submission type</label>
-          <select id="submission-kind" value={kind} onChange={(event) => setKind(event.target.value as SubmissionKind)}>
-            <option>Organization</option>
-            <option>Event</option>
-          </select>
+          {!editingSubmission && (
+            <>
+              <label htmlFor="submission-kind">Submission type</label>
+              <select id="submission-kind" value={kind} onChange={(event) => setKind(event.target.value as SubmissionKind)}>
+                <option>Organization</option>
+                <option>Event</option>
+              </select>
+            </>
+          )}
 
           <label htmlFor="submission-title">{kind === 'Organization' ? 'Organization name' : 'Event title'}</label>
           <input id="submission-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder={kind === 'Organization' ? 'e.g. Campus Green Collective' : 'e.g. Student Showcase'} required />
@@ -623,6 +653,7 @@ function NewSubmissionDialog({
               <div className="form-two-columns">
                 <div>
                   <label htmlFor="organization-logo">Logo picture <span className="optional-label">Optional</span></label>
+                  {existingOrganizationLogoUrl && <img className="organization-edit-logo" src={existingOrganizationLogoUrl} alt="Current organization logo" />}
                   <input
                     id="organization-logo"
                     type="file"
@@ -637,6 +668,7 @@ function NewSubmissionDialog({
                       }
                       setFormError('')
                       setOrganizationLogoFile(file)
+                      if (file) setExistingOrganizationLogoUrl('')
                     }}
                   />
                   <span className="field-help">PNG, JPG, or WebP, up to 5 MB. Uploaded to the organization-logos bucket.</span>
@@ -802,7 +834,7 @@ function NewSubmissionDialog({
 
           <div className="dialog-actions">
             <button className="button button--quiet" type="button" onClick={onClose}>Cancel</button>
-            <button className="button button--primary" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Submitting…' : 'Send for review'}</button>
+            <button className="button button--primary" type="submit" disabled={isSubmitting}>{isSubmitting ? (editingSubmission ? 'Resubmitting…' : 'Submitting…') : editingSubmission ? 'Resubmit for review' : 'Send for review'}</button>
           </div>
         </form>
       </section>
@@ -1115,12 +1147,14 @@ export function Workspace({
   organizationChangeRequests,
   onSignOut,
   onAddSubmission,
+  onResubmitOrganizationSubmission,
   onReviewSubmission,
   onAddOrganizationChangeRequest,
   onReviewOrganizationChangeRequest,
 }: WorkspaceProps) {
   const [filter, setFilter] = useState<Filter>(role === 'admin' ? 'Pending' : 'All')
   const [showNewSubmission, setShowNewSubmission] = useState(false)
+  const [editingSubmission, setEditingSubmission] = useState<DemoSubmission | undefined>()
   const [newSubmissionKind, setNewSubmissionKind] = useState<SubmissionKind>('Event')
   const [showOrganizationChangeDialog, setShowOrganizationChangeDialog] = useState(false)
   const isAdmin = role === 'admin'
@@ -1139,6 +1173,12 @@ export function Workspace({
   }, [filter, roleSubmissions])
 
   const filters: Filter[] = isAdmin ? ['Pending', 'Approved', 'Needs changes', 'Denied', 'All'] : ['All', 'Pending', 'Approved', 'Needs changes', 'Denied']
+
+  function startOrganizationSubmissionEdit(submission: DemoSubmission) {
+    setEditingSubmission(submission)
+    setNewSubmissionKind('Organization')
+    setShowNewSubmission(true)
+  }
 
   return (
     <main className="workspace-shell">
@@ -1195,8 +1235,8 @@ export function Workspace({
             {!isAdmin && (
               <div className="workspace-heading__actions">
                 <button className="button button--secondary new-submission-button" type="button" onClick={() => setShowOrganizationChangeDialog(true)}>Propose organization update</button>
-                <button className="button button--secondary new-submission-button" type="button" onClick={() => { setNewSubmissionKind('Organization'); setShowNewSubmission(true) }}>Create a new organization</button>
-                <button className="button button--primary new-submission-button" type="button" onClick={() => { setNewSubmissionKind('Event'); setShowNewSubmission(true) }}><span>＋</span> Submit an event</button>
+                <button className="button button--secondary new-submission-button" type="button" onClick={() => { setEditingSubmission(undefined); setNewSubmissionKind('Organization'); setShowNewSubmission(true) }}>Create a new organization</button>
+                <button className="button button--primary new-submission-button" type="button" onClick={() => { setEditingSubmission(undefined); setNewSubmissionKind('Event'); setShowNewSubmission(true) }}><span>＋</span> Submit an event</button>
               </div>
             )}
           </div>
@@ -1243,7 +1283,7 @@ export function Workspace({
             </div>
             <div className="submission-list">
               {visibleSubmissions.length ? visibleSubmissions.map((submission) => (
-                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} defaultReviewerName={reviewerName} />
+                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} onEdit={startOrganizationSubmissionEdit} defaultReviewerName={reviewerName} />
               )) : (
                 <div className="empty-state">
                   <span>✳</span>
@@ -1278,7 +1318,16 @@ export function Workspace({
         </div>
       </section>
 
-      {showNewSubmission && <NewSubmissionDialog email={email} organizations={organizations} initialKind={newSubmissionKind} onClose={() => setShowNewSubmission(false)} onSubmit={onAddSubmission} />}
+      {showNewSubmission && <NewSubmissionDialog
+        key={editingSubmission?.id ?? `new-${newSubmissionKind}`}
+        email={email}
+        organizations={organizations}
+        initialKind={newSubmissionKind}
+        editingSubmission={editingSubmission}
+        onClose={() => { setShowNewSubmission(false); setEditingSubmission(undefined) }}
+        onSubmit={onAddSubmission}
+        onResubmit={onResubmitOrganizationSubmission}
+      />}
       {showOrganizationChangeDialog && (
         <OrganizationChangeDialog
           organizations={organizations}

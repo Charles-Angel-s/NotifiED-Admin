@@ -98,7 +98,7 @@ function App() {
     if (role !== 'admin') changeQuery = changeQuery.eq('submitted_by', user.id)
     const [organizationResult, eventResult, changeResult, directoryResult, categoryResult, schoolResult] = await Promise.all([
       client.from('organization_submissions')
-        .select('*, category:organization_categories(name), school:schools(code,name), contacts:organization_submission_contacts(*), social_links:organization_submission_social_links(*), officers:organization_submission_officers(*)')
+        .select('*, category:organization_categories(name), school:schools(code,name), contacts:organization_submission_contacts(*), social_links:organization_submission_social_links(*), officers:organization_submission_officers(name,position,student:student(full_name))')
         .order('submitted_at', { ascending: false }),
       client.from('event_submissions')
         .select('*, category:event_categories(name), venue:venues(name), hosting:event_submission_organizations(is_primary, organization:organizations(name)), programs:event_submission_eligible_programs(program:programs(code)), years:event_submission_eligible_year_levels(year_level)')
@@ -137,7 +137,7 @@ function App() {
         logoUrl: row.logo_url ?? '',
         contacts: (row.contacts ?? []).map((contact: DbRow) => ({ name: contact.name ?? '', position: contact.position ?? '', email: contact.email, phone: contact.phone ?? '' })),
         socialLinks: (row.social_links ?? []).map((link: DbRow) => ({ platform: link.platform, url: link.url })),
-        officers: (row.officers ?? []).map((officer: DbRow) => ({ name: officer.name ?? '', position: officer.position })),
+        officers: (row.officers ?? []).map((officer: DbRow) => ({ name: officer.name ?? relation(officer.student)?.full_name ?? '', position: officer.position })),
       },
     }))
     const eventSubmissions: DemoSubmission[] = (eventResult.data ?? []).map((row: DbRow) => {
@@ -390,6 +390,30 @@ function App() {
     }, ...current])
   }
 
+  async function resubmitOrganizationSubmission(id: string, submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) {
+    if (submission.kind !== 'Organization' || !submission.organizationDetails) {
+      throw new Error('Only organization submissions can be edited here.')
+    }
+    const details = submission.organizationDetails
+    const { error } = await getSupabaseClient().rpc('resubmit_organization_submission', {
+      p_submission_id: id,
+      p_name: submission.title,
+      p_description: submission.description,
+      p_goals: details.goals,
+      p_category_id: details.categoryId,
+      p_school_id: details.schoolId,
+      p_logo_url: details.logoUrl || null,
+      p_contacts: details.contacts,
+      p_social_links: details.socialLinks,
+      p_officers: details.officers,
+    })
+    if (error) throw error
+
+    setSubmissions((current) => current.map((item) => item.id === id
+      ? { ...item, ...submission, id, submittedAt: 'Just now', status: 'Pending', reviewNote: undefined, reviewerName: undefined }
+      : item))
+  }
+
   async function persistReview(table: string, id: string, status: SubmissionStatus, reviewNote?: string, reviewerDisplayName?: string, approvalFunction?: string) {
     const client = getSupabaseClient()
     const { data: { user }, error: userError } = await client.auth.getUser()
@@ -522,6 +546,7 @@ function App() {
         organizationChangeRequests={organizationChangeRequests}
         onSignOut={returnToRoleSelection}
         onAddSubmission={addSubmission}
+        onResubmitOrganizationSubmission={resubmitOrganizationSubmission}
         onReviewSubmission={reviewSubmission}
         onAddOrganizationChangeRequest={addOrganizationChangeRequest}
         onReviewOrganizationChangeRequest={reviewOrganizationChangeRequest}

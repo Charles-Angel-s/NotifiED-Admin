@@ -549,6 +549,18 @@
   object-fit: contain;
 }
 
+.organization-edit-logo {
+  display: block;
+  width: 96px;
+  height: 84px;
+  margin: 0 0 8px;
+  padding: 5px;
+  border: 1px solid var(--campus-border);
+  border-radius: 8px;
+  background: #fff;
+  object-fit: contain;
+}
+
 .submission-card__body {
   min-width: 0;
 }
