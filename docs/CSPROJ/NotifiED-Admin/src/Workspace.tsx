@@ -207,7 +207,7 @@ function SubmissionCard({
 }: {
   submission: DemoSubmission
   isAdmin: boolean
-  onEdit: WorkspaceProps['onEditOrganizationSubmission']
+  onEdit: (submission: DemoSubmission) => void
   defaultReviewerName: string
   onReview: WorkspaceProps['onReviewSubmission']
 }) {
