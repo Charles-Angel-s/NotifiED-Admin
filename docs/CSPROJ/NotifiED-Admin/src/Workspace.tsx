@@ -4,7 +4,7 @@ import './Workspace.css'
 
 export type DemoRole = 'organizer' | 'admin'
 export type SubmissionKind = 'Organization' | 'Event'
-export type SubmissionStatus = 'Pending' | 'Approved' | 'Needs changes'
+export type SubmissionStatus = 'Pending' | 'Approved' | 'Denied' | 'Needs changes'
 export interface DemoEventDetails {
   eventType: 'organization' | 'general'
   venue: string
@@ -58,6 +58,13 @@ export interface OrganizationFields {
   socialLinks: DemoOrganizationSocialLink[]
 }
 type OrganizationScalarField = Exclude<keyof OrganizationFields, 'contacts' | 'socialLinks'>
+
+const ORGANIZATION_CATEGORIES = [
+  'Academic',
+  'Performing Arts Group',
+  'Socio-civic',
+  'Special Interest Organizations',
+] as const
 export interface DemoOrganization {
   id: string
   fields: OrganizationFields
@@ -72,6 +79,7 @@ export interface DemoOrganizationChangeRequest {
   current: OrganizationFields
   proposed: Partial<OrganizationFields>
   reviewNote?: string
+  reviewerName?: string
 }
 
 export interface DemoSubmission {
@@ -84,6 +92,7 @@ export interface DemoSubmission {
   submittedAt: string
   status: SubmissionStatus
   reviewNote?: string
+  reviewerName?: string
   eventDetails?: DemoEventDetails
   organizationDetails?: DemoOrganizationDetails
 }
@@ -139,7 +148,7 @@ export const starterOrganizations: DemoOrganization[] = [
       name: 'Arts and Media Society',
       description: 'A student community for visual arts, media, and creative collaboration.',
       goals: 'Create opportunities for students to learn, share work, and collaborate on creative projects.',
-      category: 'Arts and Culture',
+      category: 'Performing Arts Group',
       school: 'SOMA',
       logoUrl: '',
       contacts: [{ name: '', position: '', email: 'arts@demo.local', phone: '' }],
@@ -152,7 +161,7 @@ export const starterOrganizations: DemoOrganization[] = [
       name: 'Community Service Club',
       description: 'A student group organizing volunteer opportunities on and off campus.',
       goals: 'Connect students with service projects that support the campus and surrounding community.',
-      category: 'Community Service',
+      category: 'Socio-civic',
       school: '',
       logoUrl: '',
       contacts: [{ name: '', position: '', email: 'service@demo.local', phone: '' }],
@@ -164,14 +173,16 @@ export const starterOrganizations: DemoOrganization[] = [
 type WorkspaceProps = {
   role: DemoRole
   email: string
+  dataError: string
   submissions: DemoSubmission[]
   organizations: DemoOrganization[]
   organizationChangeRequests: DemoOrganizationChangeRequest[]
   onSignOut: () => void
   onAddSubmission: (submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
-  onReviewSubmission: (id: string, status: SubmissionStatus, reviewNote?: string) => void
-  onAddOrganizationChangeRequest: (request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) => void
-  onReviewOrganizationChangeRequest: (id: string, status: SubmissionStatus, reviewNote?: string) => void
+  onReviewSubmission: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
+  onAddOrganizationChangeRequest: (request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) => Promise<void>
+  onReviewOrganizationChangeRequest: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
+  reviewerName: string
 }
 
 type Filter = 'All' | SubmissionStatus
@@ -190,15 +201,43 @@ function SubmissionCard({
   submission,
   isAdmin,
   onReview,
+  defaultReviewerName,
 }: {
   submission: DemoSubmission
   isAdmin: boolean
+  defaultReviewerName: string
   onReview: WorkspaceProps['onReviewSubmission']
 }) {
+  const [reviewChoice, setReviewChoice] = useState<'Denied' | 'Needs changes' | null>(null)
+  const [reviewReason, setReviewReason] = useState('')
+  const [reviewerName, setReviewerName] = useState(defaultReviewerName)
+  const [showApprovalConfirm, setShowApprovalConfirm] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+
+  async function submitReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const trimmedReason = reviewReason.trim()
+    if (!reviewChoice || !trimmedReason) return
+    try {
+      setReviewError('')
+      if (!reviewerName.trim()) {
+        setReviewError('Enter your name so the organizer knows who reviewed this submission.')
+        return
+      }
+      await onReview(submission.id, reviewChoice, trimmedReason, reviewerName.trim())
+      setReviewChoice(null)
+      setReviewReason('')
+    } catch (error) {
+      setReviewError(error instanceof Error ? error.message : 'Could not save this review decision.')
+    }
+  }
+
   return (
     <article className="submission-card">
-      <div className={`submission-kind submission-kind--${submission.kind.toLowerCase()}`}>
-        {submission.kind === 'Organization' ? 'ORG' : 'EVENT'}
+      <div className={`submission-kind submission-kind--${submission.kind.toLowerCase()}${submission.organizationDetails?.logoUrl ? ' submission-kind--with-logo' : ''}`}>
+        {submission.organizationDetails?.logoUrl
+          ? <img src={submission.organizationDetails.logoUrl} alt={`${submission.title} logo`} loading="lazy" />
+          : submission.kind === 'Organization' ? 'ORG' : 'EVENT'}
       </div>
       <div className="submission-card__body">
         <div className="submission-card__topline">
@@ -248,7 +287,7 @@ function SubmissionCard({
                 <div><dt>School</dt><dd>{submission.organizationDetails.school || 'Not specified'}</dd></div>
                 <div><dt>Contacts</dt><dd>{submission.organizationDetails.contacts.map((contact) => [contact.name, contact.position, contact.email, contact.phone].filter(Boolean).join(' · ')).join('; ') || 'None listed'}</dd></div>
                 <div><dt>Social links</dt><dd>{submission.organizationDetails.socialLinks.map((link) => `${link.platform}: ${link.url}`).join('; ') || 'None listed'}</dd></div>
-                <div><dt>Logo picture</dt><dd>{submission.organizationDetails.logoUrl || 'Not specified'}</dd></div>
+                <div><dt>Logo picture</dt><dd>{submission.organizationDetails.logoUrl ? <a href={submission.organizationDetails.logoUrl} target="_blank" rel="noreferrer"><img className="organization-review-logo" src={submission.organizationDetails.logoUrl} alt={`${submission.title} logo`} loading="lazy" /></a> : 'Not specified'}</dd></div>
                 <div><dt>Initial officers</dt><dd>{submission.organizationDetails.officers.length ? submission.organizationDetails.officers.map((officer) => `${officer.name} — ${officer.position}`).join('; ') : 'None listed'}</dd></div>
               </dl>
             </details>
@@ -258,22 +297,58 @@ function SubmissionCard({
           <span>{submission.organization}</span>
           <span>{isAdmin ? `Submitted by ${submission.submittedBy}` : `Submitted ${submission.submittedAt}`}</span>
         </div>
+        {submission.status !== 'Pending' && submission.reviewerName && (
+          <div className="review-note"><strong>Reviewed by:</strong> {submission.reviewerName}</div>
+        )}
         {submission.reviewNote && (
-          <div className="review-note"><strong>Review note:</strong> {submission.reviewNote}</div>
+          <div className="review-note"><strong>{submission.reviewerName ? `${submission.reviewerName}:` : 'Review note:'}</strong> {submission.reviewNote}</div>
         )}
         {isAdmin && submission.status === 'Pending' && (
-          <div className="review-actions">
-            <button className="button button--approve" type="button" onClick={() => onReview(submission.id, 'Approved')}>
-              Approve
-            </button>
-            <button
-              className="button button--revision"
-              type="button"
-              onClick={() => onReview(submission.id, 'Needs changes', 'Please add more detail and resubmit for review.')}
-            >
-              Request changes
-            </button>
-          </div>
+          <>
+            <div className="review-actions">
+              <button className="button button--approve" type="button" onClick={() => { setShowApprovalConfirm(true); setReviewError('') }}>
+                Approve
+              </button>
+              <button className="button button--revision" type="button" onClick={() => { setReviewChoice('Needs changes'); setReviewError('') }}>
+                Request changes
+              </button>
+              <button className="button button--deny" type="button" onClick={() => { setReviewChoice('Denied'); setReviewError('') }}>
+                Deny
+              </button>
+            </div>
+            {showApprovalConfirm && (
+              <form className="approval-confirmation" role="alertdialog" aria-label="Confirm approval" onSubmit={(event) => {
+                event.preventDefault()
+                void onReview(submission.id, 'Approved', undefined, reviewerName.trim()).then(() => setShowApprovalConfirm(false)).catch((error) => setReviewError(error instanceof Error ? error.message : 'Could not approve this submission.'))
+              }}>
+                <p><strong>Approve “{submission.title}”?</strong> This will publish it to the campus app.</p>
+                <div className="reviewer-name-field">
+                  <label htmlFor={`submission-approve-name-${submission.id}`}>Your name (shown to the organizer)</label>
+                  <input id={`submission-approve-name-${submission.id}`} value={reviewerName} onChange={(event) => setReviewerName(event.target.value)} required />
+                </div>
+                <div className="review-actions">
+                  <button className="button button--quiet" type="button" onClick={() => setShowApprovalConfirm(false)}>Cancel</button>
+                  <button className="button button--approve" type="submit">Confirm approval</button>
+                </div>
+              </form>
+            )}
+            {reviewChoice && (
+              <form className="change-reason-form" onSubmit={(event) => { void submitReview(event) }}>
+                <label htmlFor={`submission-reviewer-name-${submission.id}`}>Your name</label>
+                <input id={`submission-reviewer-name-${submission.id}`} value={reviewerName} onChange={(event) => setReviewerName(event.target.value)} required />
+                <label htmlFor={`submission-review-reason-${submission.id}`}>
+                  {reviewChoice === 'Denied' ? 'Reason for denial' : 'What needs to change?'}
+                </label>
+                <textarea id={`submission-review-reason-${submission.id}`} value={reviewReason} onChange={(event) => setReviewReason(event.target.value)} rows={3} required />
+                {reviewError && <p className="form-error" role="alert">{reviewError}</p>}
+                <div className="review-actions">
+                  <button className="button button--quiet" type="button" onClick={() => setReviewChoice(null)}>Cancel</button>
+                  <button className={reviewChoice === 'Denied' ? 'button button--deny' : 'button button--revision'} type="submit">Send decision</button>
+                </div>
+              </form>
+            )}
+            {reviewError && !reviewChoice && <p className="form-error" role="alert">{reviewError}</p>}
+          </>
         )}
       </div>
     </article>
@@ -285,11 +360,13 @@ function NewSubmissionDialog({
   onSubmit,
   email,
   initialKind,
+  organizations,
 }: {
   onClose: () => void
   onSubmit: WorkspaceProps['onAddSubmission']
   email: string
   initialKind: SubmissionKind
+  organizations: DemoOrganization[]
 }) {
   const [kind, setKind] = useState<SubmissionKind>(initialKind)
   const [title, setTitle] = useState('')
@@ -323,10 +400,11 @@ function NewSubmissionDialog({
   const [lookupError, setLookupError] = useState('')
   const [categoryOptions, setCategoryOptions] = useState<Array<{ id: number; name: string }>>([])
   const [schoolOptions, setSchoolOptions] = useState<Array<{ id: number; code: string; name: string }>>([])
+  const [eventCategoryOptions, setEventCategoryOptions] = useState<Array<{ id: number; name: string }>>([])
+  const [venueOptions, setVenueOptions] = useState<Array<{ id: number; name: string }>>([])
+  const [programOptions, setProgramOptions] = useState<Array<{ id: number; code: string }>>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const demoOrganizations = ['Arts and Media Society', 'Community Service Club', 'Student Council']
-  const demoPrograms = ['BSARCH', 'BSCS', 'BSIT', 'ACT', 'BSCE', 'BSA', 'BMMA']
   const demoYearLevels = [1, 2, 3, 4, 11, 12]
 
   function toggleStringChoice(value: string, current: string[], update: (next: string[]) => void) {
@@ -344,15 +422,25 @@ function NewSubmissionDialog({
     async function loadLookups() {
       try {
         const client = getSupabaseClient()
-        const [{ data: categories, error: categoryError }, { data: schools, error: schoolError }] = await Promise.all([
-          client.from('organization_categories').select('id, name').order('name'),
+        const [categoryResult, schoolResult, eventCategoryResult, venueResult, programResult] = await Promise.all([
+          client.from('organization_categories').select('id, name').in('name', [...ORGANIZATION_CATEGORIES]),
           client.from('schools').select('id, code, name').order('name'),
+          client.from('event_categories').select('id,name').order('name'),
+          client.from('venues').select('id,name').order('name'),
+          client.from('programs').select('id,code').order('code'),
         ])
-        if (categoryError) throw categoryError
-        if (schoolError) throw schoolError
+        const lookupError = categoryResult.error ?? schoolResult.error ?? eventCategoryResult.error ?? venueResult.error ?? programResult.error
+        if (lookupError) throw lookupError
         if (isCurrent) {
-          setCategoryOptions(categories ?? [])
-          setSchoolOptions(schools ?? [])
+          const availableCategories = categoryResult.data ?? []
+          setCategoryOptions(ORGANIZATION_CATEGORIES.flatMap((name) => {
+            const category = availableCategories.find((option) => option.name === name)
+            return category ? [category] : []
+          }))
+          setSchoolOptions(schoolResult.data ?? [])
+          setEventCategoryOptions(eventCategoryResult.data ?? [])
+          setVenueOptions(venueResult.data ?? [])
+          setProgramOptions(programResult.data ?? [])
           setLookupError('')
         }
       } catch (error) {
@@ -615,10 +703,10 @@ function NewSubmissionDialog({
                 <fieldset className="choice-fieldset">
                   <legend>Hosting organization(s)</legend>
                   <p className="field-help">Choose at least one. Multiple organizations can co-host.</p>
-                  {demoOrganizations.map((name) => (
-                    <label className="check-option" key={name}>
-                      <input type="checkbox" checked={selectedOrganizations.includes(name)} onChange={() => toggleStringChoice(name, selectedOrganizations, setSelectedOrganizations)} />
-                      <span>{name}</span>
+                  {organizations.map((item) => (
+                    <label className="check-option" key={item.id}>
+                      <input type="checkbox" checked={selectedOrganizations.includes(item.fields.name)} onChange={() => toggleStringChoice(item.fields.name, selectedOrganizations, setSelectedOrganizations)} />
+                      <span>{item.fields.name}</span>
                     </label>
                   ))}
                 </fieldset>
@@ -632,13 +720,13 @@ function NewSubmissionDialog({
                   <label htmlFor="event-category">Category <span className="optional-label">Optional</span></label>
                   <select id="event-category" value={category} onChange={(event) => setCategory(event.target.value)}>
                     <option value="">Choose a category</option>
-                    <option>Academic</option><option>Sports</option><option>Social</option><option>Cultural</option><option>Seminar or Workshop</option>
+                    {eventCategoryOptions.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}
                   </select>
                 </div>
                 <div>
                   <label htmlFor="event-venue">Venue</label>
                   <select id="event-venue" value={venue} onChange={(event) => setVenue(event.target.value)} required>
-                    <option>Auditorium</option>
+                    {venueOptions.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}
                   </select>
                 </div>
               </div>
@@ -690,10 +778,10 @@ function NewSubmissionDialog({
                 <p className="field-help">Leave both lists empty to open the event to all students.</p>
                 <strong className="field-subheading">Programs</strong>
                 <div className="checkbox-grid">
-                  {demoPrograms.map((program) => (
-                    <label className="check-option" key={program}>
-                      <input type="checkbox" checked={eligiblePrograms.includes(program)} onChange={() => toggleStringChoice(program, eligiblePrograms, setEligiblePrograms)} />
-                      <span>{program}</span>
+                  {programOptions.map((option) => (
+                    <label className="check-option" key={option.id}>
+                      <input type="checkbox" checked={eligiblePrograms.includes(option.code)} onChange={() => toggleStringChoice(option.code, eligiblePrograms, setEligiblePrograms)} />
+                      <span>{option.code}</span>
                     </label>
                   ))}
                 </div>
@@ -757,7 +845,7 @@ function OrganizationChangeDialog({
     setError('')
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!selectedOrganization) return
     if (hasPendingRequest) {
@@ -776,19 +864,28 @@ function OrganizationChangeDialog({
     if (JSON.stringify(values.socialLinks) !== JSON.stringify(selectedOrganization.fields.socialLinks)) {
       proposed.socialLinks = values.socialLinks
     }
+    if (proposed.contacts?.length === 0) {
+      setError('An organization must keep at least one contact email.')
+      return
+    }
     if (Object.keys(proposed).length === 0) {
       setError('Change at least one field before sending the request.')
       return
     }
 
-    onSubmit({
-      organizationId,
-      organizationName: selectedOrganization.fields.name,
-      submittedBy: email,
-      current: { ...selectedOrganization.fields },
-      proposed,
-    })
-    onClose()
+    try {
+      setError('')
+      await onSubmit({
+        organizationId,
+        organizationName: selectedOrganization.fields.name,
+        submittedBy: email,
+        current: { ...selectedOrganization.fields },
+        proposed,
+      })
+      onClose()
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : 'Could not submit this update request.')
+    }
   }
 
   return (
@@ -805,7 +902,7 @@ function OrganizationChangeDialog({
         {organizations.length === 0 ? (
           <div className="form-error">There are no approved organizations available in this demo yet.</div>
         ) : (
-          <form className="submission-form" onSubmit={submit}>
+          <form className="submission-form" onSubmit={(event) => { void submit(event) }}>
             <label htmlFor="change-organization">Organization</label>
             <select id="change-organization" value={organizationId} onChange={(event) => selectOrganization(event.target.value)}>
               {organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.fields.name}</option>)}
@@ -826,7 +923,7 @@ function OrganizationChangeDialog({
               <div>
                 <label htmlFor="change-category">Category</label>
                 <select id="change-category" value={values.category} onChange={(event) => updateField('category', event.target.value)} required>
-                  <option>Academic</option><option>Sports</option><option>Arts and Culture</option><option>Community Service</option><option>Special Interest</option>
+                  {ORGANIZATION_CATEGORIES.map((name) => <option key={name}>{name}</option>)}
                 </select>
               </div>
               <div>
@@ -911,13 +1008,19 @@ function OrganizationChangeCard({
   request,
   isAdmin,
   onReview,
+  defaultReviewerName,
 }: {
   request: DemoOrganizationChangeRequest
   isAdmin: boolean
+  defaultReviewerName: string
   onReview: WorkspaceProps['onReviewOrganizationChangeRequest']
 }) {
   const [showReasonField, setShowReasonField] = useState(false)
+  const [reviewChoice, setReviewChoice] = useState<'Denied' | 'Needs changes'>('Needs changes')
   const [reason, setReason] = useState('')
+  const [reviewError, setReviewError] = useState('')
+  const [reviewerName, setReviewerName] = useState(defaultReviewerName)
+  const [showApprovalConfirm, setShowApprovalConfirm] = useState(false)
   const fieldLabels: Record<keyof OrganizationFields, string> = {
     name: 'Name', description: 'Description', goals: 'Goals', category: 'Category', school: 'School', logoUrl: 'Logo URL', contacts: 'Contacts', socialLinks: 'Social links',
   }
@@ -926,8 +1029,11 @@ function OrganizationChangeCard({
     event.preventDefault()
     const trimmedReason = reason.trim()
     if (!trimmedReason) return
-    onReview(request.id, 'Needs changes', trimmedReason)
-    setShowReasonField(false)
+    if (!reviewerName.trim()) {
+      setReviewError('Enter your name so the organizer knows who reviewed this update.')
+      return
+    }
+    void onReview(request.id, reviewChoice, trimmedReason, reviewerName.trim()).then(() => setShowReasonField(false)).catch((error) => setReviewError(error instanceof Error ? error.message : 'Could not save this review decision.'))
   }
 
   return (
@@ -942,6 +1048,7 @@ function OrganizationChangeCard({
       <div className="change-request-card__meta">
         <span>{isAdmin ? `Submitted by ${request.submittedBy}` : `Submitted ${request.submittedAt}`}</span>
       </div>
+      {request.reviewerName && <div className="review-note"><strong>Reviewed by:</strong> {request.reviewerName}</div>}
       <div className="change-request-diff">
         {(Object.keys(request.proposed) as Array<keyof OrganizationFields>).map((field) => (
           <div className="change-request-diff__row" key={field}>
@@ -952,19 +1059,46 @@ function OrganizationChangeCard({
           </div>
         ))}
       </div>
-      {request.reviewNote && <div className="review-note"><strong>Review note:</strong> {request.reviewNote}</div>}
+      {request.reviewNote && <div className="review-note"><strong>{request.reviewerName ? `${request.reviewerName}:` : 'Review note:'}</strong> {request.reviewNote}</div>}
       {isAdmin && request.status === 'Pending' && (
         <div className="review-actions">
-          <button className="button button--approve" type="button" onClick={() => onReview(request.id, 'Approved')}>Approve update</button>
+          <button className="button button--approve" type="button" onClick={() => { setShowApprovalConfirm(true); setReviewError('') }}>Approve update</button>
           {!showReasonField ? (
-            <button className="button button--revision" type="button" onClick={() => setShowReasonField(true)}>Request changes</button>
+            <>
+              <button className="button button--revision" type="button" onClick={() => { setReviewChoice('Needs changes'); setShowReasonField(true); setReason('') }}>Request changes</button>
+              <button className="button button--deny" type="button" onClick={() => { setReviewChoice('Denied'); setShowReasonField(true); setReason('') }}>Deny update</button>
+            </>
           ) : (
             <form className="change-reason-form" onSubmit={reject}>
-              <label htmlFor={`change-reason-${request.id}`}>Reason for rejection</label>
+              <label htmlFor={`change-reason-${request.id}`}>{reviewChoice === 'Denied' ? 'Reason for denial' : 'What needs to change?'}</label>
               <textarea id={`change-reason-${request.id}`} value={reason} onChange={(event) => setReason(event.target.value)} rows={2} required />
-              <button className="button button--revision" type="submit">Send reason</button>
+              <button className={reviewChoice === 'Denied' ? 'button button--deny' : 'button button--revision'} type="submit">Send decision</button>
+              <button className="button button--quiet" type="button" onClick={() => setShowReasonField(false)}>Cancel</button>
             </form>
           )}
+          {showApprovalConfirm && (
+            <form className="approval-confirmation" role="alertdialog" aria-label="Confirm organization update approval" onSubmit={(event) => {
+              event.preventDefault()
+              void onReview(request.id, 'Approved', undefined, reviewerName.trim()).then(() => setShowApprovalConfirm(false)).catch((error) => setReviewError(error instanceof Error ? error.message : 'Could not approve this update.'))
+            }}>
+              <p><strong>Approve this organization update?</strong> The proposed changes will go live.</p>
+              <div className="reviewer-name-field">
+                <label htmlFor={`change-approve-name-${request.id}`}>Your name (shown to the organizer)</label>
+                <input id={`change-approve-name-${request.id}`} value={reviewerName} onChange={(event) => setReviewerName(event.target.value)} required />
+              </div>
+              <div className="review-actions">
+                <button className="button button--quiet" type="button" onClick={() => setShowApprovalConfirm(false)}>Cancel</button>
+                <button className="button button--approve" type="submit">Confirm approval</button>
+              </div>
+            </form>
+          )}
+          {showReasonField && (
+            <div className="reviewer-name-field">
+              <label htmlFor={`change-reviewer-name-${request.id}`}>Your name</label>
+              <input id={`change-reviewer-name-${request.id}`} value={reviewerName} onChange={(event) => setReviewerName(event.target.value)} required />
+            </div>
+          )}
+          {reviewError && <p className="form-error" role="alert">{reviewError}</p>}
         </div>
       )}
     </article>
@@ -974,6 +1108,8 @@ function OrganizationChangeCard({
 export function Workspace({
   role,
   email,
+  dataError,
+  reviewerName,
   submissions,
   organizations,
   organizationChangeRequests,
@@ -1002,7 +1138,7 @@ export function Workspace({
       : roleSubmissions.filter((submission) => submission.status === filter)
   }, [filter, roleSubmissions])
 
-  const filters: Filter[] = isAdmin ? ['Pending', 'Approved', 'Needs changes', 'All'] : ['All', 'Pending', 'Approved', 'Needs changes']
+  const filters: Filter[] = isAdmin ? ['Pending', 'Approved', 'Needs changes', 'Denied', 'All'] : ['All', 'Pending', 'Approved', 'Needs changes', 'Denied']
 
   return (
     <main className="workspace-shell">
@@ -1065,7 +1201,8 @@ export function Workspace({
             )}
           </div>
 
-          <div className="demo-banner"><span className="demo-banner__spark">✳</span><span><strong>Demo workspace</strong> — changes are temporary and stay in this browser session.</span></div>
+          <div className="demo-banner"><span className="demo-banner__spark">✳</span><span><strong>Demo workspace</strong> — review decisions are saved to Supabase.</span></div>
+          {dataError && <div className="form-error" role="alert">Could not load the review queue: {dataError}</div>}
 
           <div className="stat-grid">
             <article className="stat-card stat-card--featured">
@@ -1106,7 +1243,7 @@ export function Workspace({
             </div>
             <div className="submission-list">
               {visibleSubmissions.length ? visibleSubmissions.map((submission) => (
-                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} />
+                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} defaultReviewerName={reviewerName} />
               )) : (
                 <div className="empty-state">
                   <span>✳</span>
@@ -1127,7 +1264,7 @@ export function Workspace({
             </div>
             <div className="change-request-list">
               {roleChangeRequests.length ? roleChangeRequests.map((request) => (
-                <OrganizationChangeCard key={request.id} request={request} isAdmin={isAdmin} onReview={onReviewOrganizationChangeRequest} />
+                <OrganizationChangeCard key={request.id} request={request} isAdmin={isAdmin} onReview={onReviewOrganizationChangeRequest} defaultReviewerName={reviewerName} />
               )) : (
                 <div className="empty-state">
                   <span>↻</span>
@@ -1141,7 +1278,7 @@ export function Workspace({
         </div>
       </section>
 
-      {showNewSubmission && <NewSubmissionDialog email={email} initialKind={newSubmissionKind} onClose={() => setShowNewSubmission(false)} onSubmit={onAddSubmission} />}
+      {showNewSubmission && <NewSubmissionDialog email={email} organizations={organizations} initialKind={newSubmissionKind} onClose={() => setShowNewSubmission(false)} onSubmit={onAddSubmission} />}
       {showOrganizationChangeDialog && (
         <OrganizationChangeDialog
           organizations={organizations}

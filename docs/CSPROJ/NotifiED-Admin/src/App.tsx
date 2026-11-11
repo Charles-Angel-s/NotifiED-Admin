@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import {
   Workspace,
-  starterOrganizations,
-  starterSubmissions,
   type DemoOrganization,
   type DemoOrganizationChangeRequest,
   type DemoRole,
@@ -11,6 +9,38 @@ import {
 } from './Workspace'
 import { getSupabaseClient } from './supabase'
 import './App.css'
+
+type DbRow = Record<string, any>
+
+function relation(value: DbRow | DbRow[] | null | undefined): DbRow | undefined {
+  return Array.isArray(value) ? value[0] : value ?? undefined
+}
+
+function reviewStatus(row: DbRow): SubmissionStatus {
+  if (row.status === 'approved') return 'Approved'
+  if (row.status === 'rejected' && row.review_decision === 'needs_changes') return 'Needs changes'
+  if (row.status === 'rejected') return 'Denied'
+  return 'Pending'
+}
+
+function organizationFields(row: DbRow): DemoOrganization['fields'] {
+  return {
+    name: row.name ?? '',
+    description: row.description ?? '',
+    goals: row.goals ?? '',
+    category: relation(row.category)?.name ?? '',
+    school: relation(row.school)?.code ?? relation(row.school)?.name ?? '',
+    logoUrl: row.logo_url ?? '',
+    contacts: (row.contacts ?? []).map((contact: DbRow) => ({
+      name: contact.name ?? '', position: contact.position ?? '', email: contact.email ?? '', phone: contact.phone ?? '',
+    })),
+    socialLinks: (row.social_links ?? []).map((link: DbRow) => ({ platform: link.platform, url: link.url })),
+  }
+}
+
+function displaySubmittedAt(value: string) {
+  return value ? new Date(value).toLocaleString() : 'Unknown date'
+}
 
 function BrandMark() {
   return (
@@ -50,11 +80,127 @@ function ArrowIcon() {
 function App() {
   const [activeRole, setActiveRole] = useState<DemoRole | null>(null)
   const [signedInEmail, setSignedInEmail] = useState('')
+  const [reviewerName, setReviewerName] = useState('')
   const [loadingRole, setLoadingRole] = useState<DemoRole | null>(null)
   const [signInError, setSignInError] = useState('')
-  const [submissions, setSubmissions] = useState<DemoSubmission[]>(starterSubmissions)
-  const [organizations, setOrganizations] = useState<DemoOrganization[]>(starterOrganizations)
+  const [reviewDataError, setReviewDataError] = useState('')
+  const [submissions, setSubmissions] = useState<DemoSubmission[]>([])
+  const [organizations, setOrganizations] = useState<DemoOrganization[]>([])
   const [organizationChangeRequests, setOrganizationChangeRequests] = useState<DemoOrganizationChangeRequest[]>([])
+
+  async function loadReviewData(role: DemoRole, email: string) {
+    const client = getSupabaseClient()
+    const { data: { user }, error: userError } = await client.auth.getUser()
+    if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
+    let changeQuery = client.from('organization_change_requests')
+      .select('*, organization:organizations(id,name,description,goals,category_id,school_id,logo_url,category:organization_categories(name),school:schools(code,name),contacts:organization_contacts(*),social_links:organization_social_links(*)), contacts:organization_change_request_contacts(*), social_links:organization_change_request_social_links(*)')
+      .order('submitted_at', { ascending: false })
+    if (role !== 'admin') changeQuery = changeQuery.eq('submitted_by', user.id)
+    const [organizationResult, eventResult, changeResult, directoryResult, categoryResult, schoolResult] = await Promise.all([
+      client.from('organization_submissions')
+        .select('*, category:organization_categories(name), school:schools(code,name), contacts:organization_submission_contacts(*), social_links:organization_submission_social_links(*), officers:organization_submission_officers(*)')
+        .order('submitted_at', { ascending: false }),
+      client.from('event_submissions')
+        .select('*, category:event_categories(name), venue:venues(name), hosting:event_submission_organizations(is_primary, organization:organizations(name)), programs:event_submission_eligible_programs(program:programs(code)), years:event_submission_eligible_year_levels(year_level)')
+        .order('submitted_at', { ascending: false }),
+      changeQuery,
+      client.from('organizations')
+        .select('id,name,description,goals,category_id,school_id,logo_url,category:organization_categories(name),school:schools(code,name),contacts:organization_contacts(*),social_links:organization_social_links(*)')
+        .eq('status', 'active').order('name'),
+      client.from('organization_categories').select('id,name'),
+      client.from('schools').select('id,code,name'),
+    ])
+    const results = [organizationResult, eventResult, changeResult, directoryResult, categoryResult, schoolResult]
+    const failed = results.find((result) => result.error)
+    if (failed?.error) throw failed.error
+
+    const categoryNames = new Map<number, string>((categoryResult.data ?? []).map((item: DbRow) => [item.id, item.name]))
+    const schoolNames = new Map<number, string>((schoolResult.data ?? []).map((item: DbRow) => [item.id, item.code || item.name]))
+    const sender = (userId: string) => role === 'admin' ? userId : email
+    const orgSubmissions: DemoSubmission[] = (organizationResult.data ?? []).map((row: DbRow) => ({
+      id: row.id,
+      kind: 'Organization',
+      title: row.name,
+      organization: row.name,
+      description: row.description,
+      submittedBy: sender(row.submitted_by),
+      submittedAt: displaySubmittedAt(row.submitted_at),
+      status: reviewStatus(row),
+      reviewNote: row.rejection_reason ?? undefined,
+      reviewerName: row.reviewed_by_name ?? undefined,
+      organizationDetails: {
+        goals: row.goals,
+        category: relation(row.category)?.name ?? '',
+        categoryId: row.category_id,
+        school: relation(row.school)?.code ?? relation(row.school)?.name ?? '',
+        schoolId: row.school_id,
+        logoUrl: row.logo_url ?? '',
+        contacts: (row.contacts ?? []).map((contact: DbRow) => ({ name: contact.name ?? '', position: contact.position ?? '', email: contact.email, phone: contact.phone ?? '' })),
+        socialLinks: (row.social_links ?? []).map((link: DbRow) => ({ platform: link.platform, url: link.url })),
+        officers: (row.officers ?? []).map((officer: DbRow) => ({ name: officer.name ?? '', position: officer.position })),
+      },
+    }))
+    const eventSubmissions: DemoSubmission[] = (eventResult.data ?? []).map((row: DbRow) => {
+      const hosting = (row.hosting ?? []).map((item: DbRow) => relation(item.organization)?.name).filter(Boolean)
+      return {
+        id: row.id,
+        kind: 'Event',
+        title: row.title,
+        organization: row.host_name || hosting.join(', ') || 'General event',
+        description: row.description,
+        submittedBy: sender(row.submitted_by),
+        submittedAt: displaySubmittedAt(row.submitted_at),
+        status: reviewStatus(row),
+        reviewNote: row.rejection_reason ?? undefined,
+        reviewerName: row.reviewed_by_name ?? undefined,
+        eventDetails: {
+          eventType: row.event_type,
+          venue: relation(row.venue)?.name ?? '',
+          venueDetails: row.venue_details ?? '',
+          startDateTime: row.start_datetime,
+          endDateTime: row.end_datetime,
+          category: relation(row.category)?.name ?? '',
+          capacity: row.capacity == null ? '' : String(row.capacity),
+          registrationRequired: row.registration_required,
+          registrationDeadline: row.registration_deadline ?? '',
+          posterUrl: row.poster_url ?? '',
+          contactName: row.contact_name,
+          contactEmail: row.contact_email,
+          organizations: hosting,
+          eligiblePrograms: (row.programs ?? []).map((item: DbRow) => relation(item.program)?.code).filter(Boolean),
+          eligibleYearLevels: (row.years ?? []).map((item: DbRow) => item.year_level),
+        },
+      }
+    })
+    setSubmissions([...orgSubmissions, ...eventSubmissions].sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt)))
+
+    setOrganizations((directoryResult.data ?? []).map((row: DbRow) => ({ id: row.id, fields: organizationFields(row) })))
+    setOrganizationChangeRequests((changeResult.data ?? []).map((row: DbRow) => {
+      const currentRow = relation(row.organization) ?? {}
+      const current = organizationFields(currentRow)
+      const proposed: Partial<DemoOrganization['fields']> = {}
+      if (row.proposed_name != null) proposed.name = row.proposed_name
+      if (row.proposed_description != null) proposed.description = row.proposed_description
+      if (row.proposed_goals != null) proposed.goals = row.proposed_goals
+      if (row.proposed_category_id != null) proposed.category = categoryNames.get(row.proposed_category_id) ?? ''
+      if (row.proposed_school_id != null) proposed.school = schoolNames.get(row.proposed_school_id) ?? ''
+      if (row.proposed_logo_url != null) proposed.logoUrl = row.proposed_logo_url
+      if (row.replaces_contacts) proposed.contacts = (row.contacts ?? []).map((contact: DbRow) => ({ name: contact.name ?? '', position: contact.position ?? '', email: contact.email, phone: contact.phone ?? '' }))
+      if (row.replaces_social_links) proposed.socialLinks = (row.social_links ?? []).map((link: DbRow) => ({ platform: link.platform, url: link.url }))
+      return {
+        id: row.id,
+        organizationId: currentRow.id,
+        organizationName: currentRow.name ?? 'Organization',
+        submittedBy: sender(row.submitted_by),
+        submittedAt: displaySubmittedAt(row.submitted_at),
+        status: reviewStatus(row),
+        current,
+        proposed,
+        reviewNote: row.rejection_reason ?? undefined,
+        reviewerName: row.reviewed_by_name ?? undefined,
+      }
+    }))
+  }
 
   function chooseRole(nextRole: DemoRole) {
     void signInAndOpenWorkspace(nextRole)
@@ -75,7 +221,18 @@ function App() {
         password: VITE_DEMO_PASSWORD,
       })
       if (error) throw error
-      setSignedInEmail(data.user.email ?? VITE_DEMO_EMAIL)
+      const email = data.user.email ?? VITE_DEMO_EMAIL
+      setSignedInEmail(email)
+      setReviewerName(String(data.user.user_metadata?.full_name ?? data.user.user_metadata?.name ?? ''))
+      setReviewDataError('')
+      setSubmissions([])
+      setOrganizations([])
+      setOrganizationChangeRequests([])
+      try {
+        await loadReviewData(nextRole, email)
+      } catch (loadError) {
+        setReviewDataError(loadError instanceof Error ? loadError.message : 'Could not load the Supabase review queue.')
+      }
       setActiveRole(nextRole)
     } catch (error) {
       setSignInError(error instanceof Error ? error.message : 'Could not sign in to the demo account.')
@@ -152,6 +309,77 @@ function App() {
         )
         if (officerError) throw officerError
       }
+    } else if (submission.kind === 'Event' && submission.eventDetails) {
+      const client = getSupabaseClient()
+      const { data: { user }, error: userError } = await client.auth.getUser()
+      if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
+
+      const details = submission.eventDetails
+      const [{ data: venue, error: venueError }, categoryResult] = await Promise.all([
+        client.from('venues').select('id').eq('name', details.venue).single(),
+        details.category
+          ? client.from('event_categories').select('id').eq('name', details.category).single()
+          : Promise.resolve({ data: null, error: null }),
+      ])
+      if (venueError) throw venueError
+      if (categoryResult.error) throw categoryResult.error
+
+      let hostingOrganizations: DbRow[] = []
+      if (details.organizations.length) {
+        const { data, error } = await client.from('organizations').select('id,name').in('name', details.organizations)
+        if (error) throw error
+        hostingOrganizations = data ?? []
+        if (hostingOrganizations.length !== details.organizations.length) {
+          throw new Error('One or more hosting organizations are missing from the approved Supabase organization directory.')
+        }
+      }
+
+      let programRows: DbRow[] = []
+      if (details.eligiblePrograms.length) {
+        const { data, error } = await client.from('programs').select('id,code').in('code', details.eligiblePrograms)
+        if (error) throw error
+        programRows = data ?? []
+        if (programRows.length !== details.eligiblePrograms.length) throw new Error('One or more selected programs are not in the Supabase programs table.')
+      }
+
+      const { data, error } = await client.from('event_submissions').insert({
+        submitted_by: user.id,
+        event_type: details.eventType,
+        host_name: details.eventType === 'general' ? submission.organization : null,
+        title: submission.title,
+        description: submission.description,
+        category_id: categoryResult.data?.id ?? null,
+        venue_id: venue.id,
+        venue_details: details.venueDetails || null,
+        start_datetime: details.startDateTime,
+        end_datetime: details.endDateTime,
+        capacity: details.capacity ? Number(details.capacity) : null,
+        registration_required: details.registrationRequired,
+        registration_deadline: details.registrationDeadline || null,
+        poster_url: details.posterUrl || null,
+        contact_name: details.contactName,
+        contact_email: details.contactEmail,
+        status: 'pending',
+      }).select('id').single()
+      if (error) throw error
+      id = data.id
+
+      if (hostingOrganizations.length) {
+        const { error: hostError } = await client.from('event_submission_organizations').insert(hostingOrganizations.map((org, index) => ({
+          submission_id: data.id,
+          organization_id: org.id,
+          is_primary: index === 0,
+        })))
+        if (hostError) throw hostError
+      }
+      if (programRows.length) {
+        const { error: programError } = await client.from('event_submission_eligible_programs').insert(programRows.map((program) => ({ submission_id: data.id, program_id: program.id })))
+        if (programError) throw programError
+      }
+      if (details.eligibleYearLevels.length) {
+        const { error: yearError } = await client.from('event_submission_eligible_year_levels').insert(details.eligibleYearLevels.map((yearLevel) => ({ submission_id: data.id, year_level: yearLevel })))
+        if (yearError) throw yearError
+      }
     }
 
     setSubmissions((current) => [{
@@ -162,30 +390,123 @@ function App() {
     }, ...current])
   }
 
-  function reviewSubmission(id: string, status: SubmissionStatus, reviewNote?: string) {
+  async function persistReview(table: string, id: string, status: SubmissionStatus, reviewNote?: string, reviewerDisplayName?: string, approvalFunction?: string) {
+    const client = getSupabaseClient()
+    const { data: { user }, error: userError } = await client.auth.getUser()
+    if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
+    const savedReviewerName = reviewerDisplayName?.trim()
+      || String(user.user_metadata?.full_name ?? user.user_metadata?.name ?? '')
+      || user.email?.split('@')[0]
+      || 'Admin'
+
+    if (status === 'Approved') {
+      if (!approvalFunction) throw new Error('No approval function is configured for this item.')
+      const { error } = await client.rpc(approvalFunction, table === 'organization_change_requests' || table === 'event_change_requests'
+        ? { p_request_id: id }
+        : { p_submission_id: id })
+      if (error) throw error
+      const { error: nameError } = await client.from(table).update({ reviewed_by_name: savedReviewerName }).eq('id', id)
+      if (nameError) throw nameError
+      return
+    }
+
+    if (!reviewNote?.trim()) throw new Error('Add a reason before sending this decision.')
+    const { data, error } = await client.from(table).update({
+      status: 'rejected',
+      rejection_reason: reviewNote.trim(),
+      review_decision: status === 'Needs changes' ? 'needs_changes' : 'denied',
+      reviewed_by_name: savedReviewerName,
+      reviewed_by: user.id,
+      reviewed_at: new Date().toISOString(),
+    }).eq('id', id).eq('status', 'pending').select('id').single()
+    if (error) throw error
+    if (!data) throw new Error('This item is no longer pending review. Refresh the workspace and try again.')
+  }
+
+  async function reviewSubmission(id: string, status: SubmissionStatus, reviewNote?: string, reviewName?: string) {
+    const submission = submissions.find((item) => item.id === id)
+    if (!submission) throw new Error('Submission is no longer available. Refresh the workspace.')
+    await persistReview(
+      submission.kind === 'Organization' ? 'organization_submissions' : 'event_submissions',
+      id,
+      status,
+      reviewNote,
+      reviewName,
+      submission.kind === 'Organization' ? 'approve_organization_submission' : 'approve_event_submission',
+    )
     setSubmissions((current) => current.map((submission) => submission.id === id
-      ? { ...submission, status, reviewNote }
+      ? { ...submission, status, reviewNote, reviewerName: reviewName?.trim() || reviewerName || signedInEmail.split('@')[0] || 'Admin' }
       : submission))
   }
 
-  function addOrganizationChangeRequest(request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) {
+  async function addOrganizationChangeRequest(request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) {
+    const client = getSupabaseClient()
+    const { data: { user }, error: userError } = await client.auth.getUser()
+    if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
+
+    const proposed = request.proposed
+    const [categoryResult, schoolResult] = await Promise.all([
+      proposed.category ? client.from('organization_categories').select('id').eq('name', proposed.category).single() : Promise.resolve({ data: null, error: null }),
+      proposed.school ? client.from('schools').select('id').or(`code.eq.${proposed.school},name.eq.${proposed.school}`).limit(1).single() : Promise.resolve({ data: null, error: null }),
+    ])
+    if (categoryResult.error) throw categoryResult.error
+    if (schoolResult.error) throw schoolResult.error
+
+    const { data, error } = await client.from('organization_change_requests').insert({
+      organization_id: request.organizationId,
+      submitted_by: user.id,
+      proposed_name: proposed.name ?? null,
+      proposed_description: proposed.description ?? null,
+      proposed_goals: proposed.goals ?? null,
+      proposed_category_id: categoryResult.data?.id ?? null,
+      proposed_school_id: schoolResult.data?.id ?? null,
+      proposed_logo_url: proposed.logoUrl ?? null,
+      replaces_contacts: proposed.contacts !== undefined,
+      replaces_social_links: proposed.socialLinks !== undefined,
+      status: 'pending',
+    }).select('id,submitted_at').single()
+    if (error) throw error
+
+    if (proposed.contacts?.length) {
+      const { error: contactsError } = await client.from('organization_change_request_contacts').insert(proposed.contacts.map((contact, index) => ({
+        request_id: data.id,
+        name: contact.name || null,
+        position: contact.position || null,
+        email: contact.email,
+        phone: contact.phone || null,
+        sort_order: index,
+      })))
+      if (contactsError) throw contactsError
+    }
+    if (proposed.socialLinks?.length) {
+      const { error: linksError } = await client.from('organization_change_request_social_links').insert(proposed.socialLinks.map((link, index) => ({
+        request_id: data.id,
+        platform: link.platform,
+        url: link.url,
+        sort_order: index,
+      })))
+      if (linksError) throw linksError
+    }
+
     setOrganizationChangeRequests((current) => [{
       ...request,
-      id: `org-change-${Date.now()}`,
-      submittedAt: 'Just now',
+      id: data.id,
+      submittedAt: displaySubmittedAt(data.submitted_at),
       status: 'Pending',
     }, ...current])
   }
 
-  function reviewOrganizationChangeRequest(id: string, status: SubmissionStatus, reviewNote?: string) {
+  async function reviewOrganizationChangeRequest(id: string, status: SubmissionStatus, reviewNote?: string, reviewName?: string) {
     const request = organizationChangeRequests.find((item) => item.id === id)
+    if (!request) throw new Error('Organization update is no longer available. Refresh the workspace.')
+    await persistReview('organization_change_requests', id, status, reviewNote, reviewName, 'approve_organization_change_request')
     if (request && status === 'Approved') {
       setOrganizations((current) => current.map((organization) => organization.id === request.organizationId
         ? { ...organization, fields: { ...organization.fields, ...request.proposed } }
         : organization))
     }
     setOrganizationChangeRequests((current) => current.map((item) => item.id === id
-      ? { ...item, status, reviewNote }
+      ? { ...item, status, reviewNote, reviewerName: reviewName?.trim() || reviewerName || signedInEmail.split('@')[0] || 'Admin' }
       : item))
   }
 
@@ -194,6 +515,8 @@ function App() {
       <Workspace
         role={activeRole}
         email={signedInEmail}
+        dataError={reviewDataError}
+        reviewerName={reviewerName}
         submissions={submissions}
         organizations={organizations}
         organizationChangeRequests={organizationChangeRequests}

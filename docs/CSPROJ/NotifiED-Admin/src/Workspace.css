@@ -526,6 +526,29 @@
   color: #9B741C;
 }
 
+.submission-kind--with-logo {
+  overflow: hidden;
+  background: #fff;
+}
+
+.submission-kind--with-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.organization-review-logo {
+  display: block;
+  width: 112px;
+  height: 96px;
+  padding: 5px;
+  border: 1px solid var(--campus-border);
+  border-radius: 8px;
+  background: #fff;
+  object-fit: contain;
+}
+
 .submission-card__body {
   min-width: 0;
 }
@@ -598,6 +621,11 @@
   color: #a36650;
 }
 
+.status-pill--denied {
+  background: #fbe9e8;
+  color: #a8443f;
+}
+
 .review-note {
   margin-top: 11px;
   padding: 9px 11px;
@@ -614,6 +642,26 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
+}
+
+.approval-confirmation {
+  flex: 1 1 100%;
+  margin-top: 5px;
+  padding: 11px 13px;
+  border: 1px solid #d9e5dc;
+  border-radius: 8px;
+  background: #f5f9f5;
+}
+
+.approval-confirmation p {
+  margin: 0;
+  color: var(--campus-text);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.approval-confirmation .review-actions {
+  margin-top: 9px;
 }
 
 .button--approve {
@@ -634,6 +682,16 @@
 
 .button--revision:hover {
   background: #f6eae1;
+}
+
+.button--deny {
+  border-color: #efd4d2;
+  background: #fbefee;
+  color: #a8443f;
+}
+
+.button--deny:hover {
+  background: #f7e2e0;
 }
 
 .empty-state {
@@ -1055,6 +1113,38 @@
   font: inherit;
   font-size: 9px;
   resize: vertical;
+}
+
+.change-reason-form input,
+.reviewer-name-field input {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--campus-border);
+  border-radius: 7px;
+  outline: none;
+  color: var(--campus-text);
+  font: inherit;
+  font-size: 9px;
+}
+
+.change-reason-form input:focus,
+.reviewer-name-field input:focus {
+  border-color: #82a2c2;
+  box-shadow: 0 0 0 3px rgba(11, 58, 110, 0.1);
+}
+
+.reviewer-name-field {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 7px;
+  max-width: 450px;
+  margin-top: 5px;
+}
+
+.reviewer-name-field label {
+  color: var(--campus-text);
+  font-size: 9px;
+  font-weight: 700;
 }
 
 .change-reason-form textarea:focus {
