@@ -42,6 +42,18 @@ function displaySubmittedAt(value: string) {
   return value ? new Date(value).toLocaleString() : 'Unknown date'
 }
 
+function describeDatabaseError(error: unknown) {
+  if (error instanceof Error) return error.message
+  if (error && typeof error === 'object') {
+    const databaseError = error as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown }
+    const parts = [databaseError.message, databaseError.details, databaseError.hint]
+      .filter((part): part is string => typeof part === 'string' && part.length > 0)
+    if (typeof databaseError.code === 'string' && databaseError.code) parts.push(`Code ${databaseError.code}`)
+    if (parts.length) return parts.join(' — ')
+  }
+  return String(error)
+}
+
 function BrandMark() {
   return (
     <div className="brand-mark" aria-hidden="true">
@@ -110,9 +122,31 @@ function App() {
       client.from('organization_categories').select('id,name'),
       client.from('schools').select('id,code,name'),
     ])
-    const results = [organizationResult, eventResult, changeResult, directoryResult, categoryResult, schoolResult]
-    const failed = results.find((result) => result.error)
-    if (failed?.error) throw failed.error
+    const results = [
+      { name: 'organization submissions', result: organizationResult },
+      { name: 'event submissions', result: eventResult },
+      { name: 'organization update requests', result: changeResult },
+      { name: 'approved organizations', result: directoryResult },
+      { name: 'organization categories', result: categoryResult },
+      { name: 'schools', result: schoolResult },
+    ]
+    const failed = results.find(({ result }) => result.error)
+    if (failed?.result.error) {
+      throw new Error(`Could not load ${failed.name}: ${describeDatabaseError(failed.result.error)}`)
+    }
+
+    const approvedEventSubmissionIds = (eventResult.data ?? [])
+      .filter((row: DbRow) => row.status === 'approved')
+      .map((row: DbRow) => row.id as string)
+    let publishedEvents: DbRow[] = []
+    if (approvedEventSubmissionIds.length) {
+      const { data, error } = await client.from('events')
+        .select('id,submission_id,qr_token')
+        .in('submission_id', approvedEventSubmissionIds)
+      if (error) throw new Error(`Could not load event QR codes: ${describeDatabaseError(error)}`)
+      publishedEvents = data ?? []
+    }
+    const publishedEventBySubmission = new Map<string, DbRow>(publishedEvents.map((event) => [event.submission_id, event] as const))
 
     const categoryNames = new Map<number, string>((categoryResult.data ?? []).map((item: DbRow) => [item.id, item.name]))
     const schoolNames = new Map<number, string>((schoolResult.data ?? []).map((item: DbRow) => [item.id, item.code || item.name]))
@@ -153,6 +187,8 @@ function App() {
         status: reviewStatus(row),
         reviewNote: row.rejection_reason ?? undefined,
         reviewerName: row.reviewed_by_name ?? undefined,
+        publishedEventId: publishedEventBySubmission.get(row.id)?.id,
+        qrToken: publishedEventBySubmission.get(row.id)?.qr_token,
         eventDetails: {
           eventType: row.event_type,
           venue: relation(row.venue)?.name ?? '',
@@ -231,7 +267,7 @@ function App() {
       try {
         await loadReviewData(nextRole, email)
       } catch (loadError) {
-        setReviewDataError(loadError instanceof Error ? loadError.message : 'Could not load the Supabase review queue.')
+        setReviewDataError(`Could not load the Supabase review queue: ${describeDatabaseError(loadError)}`)
       }
       setActiveRole(nextRole)
     } catch (error) {
@@ -414,7 +450,76 @@ function App() {
       : item))
   }
 
-  async function persistReview(table: string, id: string, status: SubmissionStatus, reviewNote?: string, reviewerDisplayName?: string, approvalFunction?: string) {
+  async function resubmitEventSubmission(id: string, submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) {
+    if (submission.kind !== 'Event' || !submission.eventDetails) {
+      throw new Error('Only event submissions can be revised here.')
+    }
+
+    const client = getSupabaseClient()
+    const { data: { user }, error: userError } = await client.auth.getUser()
+    if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
+
+    const details = submission.eventDetails
+    const [{ data: venue, error: venueError }, categoryResult] = await Promise.all([
+      client.from('venues').select('id').eq('name', details.venue).single(),
+      details.category
+        ? client.from('event_categories').select('id').eq('name', details.category).single()
+        : Promise.resolve({ data: null, error: null }),
+    ])
+    if (venueError) throw venueError
+    if (categoryResult.error) throw categoryResult.error
+
+    let organizationIds: string[] = []
+    if (details.organizations.length) {
+      const { data, error } = await client.from('organizations').select('id,name').in('name', details.organizations)
+      if (error) throw error
+      const hostingOrganizations = data ?? []
+      if (hostingOrganizations.length !== details.organizations.length) {
+        throw new Error('One or more hosting organizations are missing from the approved Supabase organization directory.')
+      }
+      organizationIds = hostingOrganizations.map((organization: DbRow) => organization.id)
+    }
+
+    let programIds: number[] = []
+    if (details.eligiblePrograms.length) {
+      const { data, error } = await client.from('programs').select('id,code').in('code', details.eligiblePrograms)
+      if (error) throw error
+      const programs = data ?? []
+      if (programs.length !== details.eligiblePrograms.length) {
+        throw new Error('One or more selected programs are not in the Supabase programs table.')
+      }
+      programIds = programs.map((program: DbRow) => program.id)
+    }
+
+    const { error } = await client.rpc('resubmit_event_submission', {
+      p_submission_id: id,
+      p_event_type: details.eventType,
+      p_host_name: details.eventType === 'general' ? submission.organization : null,
+      p_title: submission.title,
+      p_description: submission.description,
+      p_category_id: categoryResult.data?.id ?? null,
+      p_venue_id: venue.id,
+      p_venue_details: details.venueDetails || null,
+      p_start_datetime: details.startDateTime,
+      p_end_datetime: details.endDateTime,
+      p_capacity: details.capacity ? Number(details.capacity) : null,
+      p_registration_required: details.registrationRequired,
+      p_registration_deadline: details.registrationRequired && details.registrationDeadline ? details.registrationDeadline : null,
+      p_poster_url: details.posterUrl || null,
+      p_contact_name: details.contactName,
+      p_contact_email: details.contactEmail,
+      p_organization_ids: organizationIds,
+      p_program_ids: programIds,
+      p_year_levels: details.eligibleYearLevels,
+    })
+    if (error) throw error
+
+    setSubmissions((current) => current.map((item) => item.id === id
+      ? { ...item, ...submission, id, submittedAt: 'Just now', status: 'Pending', reviewNote: undefined, reviewerName: undefined }
+      : item))
+  }
+
+  async function persistReview(table: string, id: string, status: SubmissionStatus, reviewNote?: string, reviewerDisplayName?: string, approvalFunction?: string): Promise<{ publishedEventId?: string; qrToken?: string } | undefined> {
     const client = getSupabaseClient()
     const { data: { user }, error: userError } = await client.auth.getUser()
     if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
@@ -425,13 +530,22 @@ function App() {
 
     if (status === 'Approved') {
       if (!approvalFunction) throw new Error('No approval function is configured for this item.')
-      const { error } = await client.rpc(approvalFunction, table === 'organization_change_requests' || table === 'event_change_requests'
+      const { data: approvedId, error } = await client.rpc(approvalFunction, table === 'organization_change_requests' || table === 'event_change_requests'
         ? { p_request_id: id }
         : { p_submission_id: id })
       if (error) throw error
       const { error: nameError } = await client.from(table).update({ reviewed_by_name: savedReviewerName }).eq('id', id)
       if (nameError) throw nameError
-      return
+      if (table === 'event_submissions') {
+        if (typeof approvedId !== 'string') throw new Error('The event was approved, but its published ID was not returned.')
+        const { data: publishedEvent, error: eventError } = await client.from('events')
+          .select('id,qr_token')
+          .eq('id', approvedId)
+          .single()
+        if (eventError) throw new Error(`The event was approved, but its QR token could not be loaded: ${describeDatabaseError(eventError)}`)
+        return { publishedEventId: publishedEvent.id, qrToken: publishedEvent.qr_token }
+      }
+      return undefined
     }
 
     if (!reviewNote?.trim()) throw new Error('Add a reason before sending this decision.')
@@ -450,7 +564,7 @@ function App() {
   async function reviewSubmission(id: string, status: SubmissionStatus, reviewNote?: string, reviewName?: string) {
     const submission = submissions.find((item) => item.id === id)
     if (!submission) throw new Error('Submission is no longer available. Refresh the workspace.')
-    await persistReview(
+    const publishedEvent = await persistReview(
       submission.kind === 'Organization' ? 'organization_submissions' : 'event_submissions',
       id,
       status,
@@ -459,7 +573,7 @@ function App() {
       submission.kind === 'Organization' ? 'approve_organization_submission' : 'approve_event_submission',
     )
     setSubmissions((current) => current.map((submission) => submission.id === id
-      ? { ...submission, status, reviewNote, reviewerName: reviewName?.trim() || reviewerName || signedInEmail.split('@')[0] || 'Admin' }
+      ? { ...submission, status, reviewNote, reviewerName: reviewName?.trim() || reviewerName || signedInEmail.split('@')[0] || 'Admin', ...publishedEvent }
       : submission))
   }
 
@@ -547,6 +661,7 @@ function App() {
         onSignOut={returnToRoleSelection}
         onAddSubmission={addSubmission}
         onResubmitOrganizationSubmission={resubmitOrganizationSubmission}
+        onResubmitEventSubmission={resubmitEventSubmission}
         onReviewSubmission={reviewSubmission}
         onAddOrganizationChangeRequest={addOrganizationChangeRequest}
         onReviewOrganizationChangeRequest={reviewOrganizationChangeRequest}

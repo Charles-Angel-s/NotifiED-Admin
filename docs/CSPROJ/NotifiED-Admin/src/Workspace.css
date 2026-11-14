@@ -1037,6 +1037,30 @@
   line-height: 1.5;
 }
 
+.event-poster-detail {
+  grid-column: 1 / -1;
+}
+
+.event-poster-preview {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--campus-primary);
+  font-weight: 700;
+}
+
+.event-poster-preview img {
+  display: block;
+  width: min(100%, 360px);
+  max-height: 440px;
+  border: 1px solid var(--campus-border);
+  border-radius: 8px;
+  background: #fff;
+  object-fit: contain;
+  object-position: left center;
+}
+
 .change-request-list {
   display: grid;
   gap: 10px;
@@ -1377,5 +1401,65 @@
   .form-two-columns {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+}
+.event-qr-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px 24px;
+  align-items: center;
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid #d8e3ef;
+  border-radius: 14px;
+  background: #f7faff;
+}
+
+.event-qr-card__copy strong {
+  color: #0b3a6e;
+  font-size: 16px;
+}
+
+.event-qr-card__copy p {
+  margin: 6px 0 10px;
+  color: #52677e;
+  line-height: 1.5;
+}
+
+.event-qr-card__copy span {
+  color: #71849a;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.event-qr-card__code {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding: 10px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.event-qr-card__code svg {
+  display: block;
+  width: 180px;
+  height: 180px;
+}
+
+.event-qr-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .event-qr-card {
+    grid-template-columns: 1fr;
+  }
+
+  .event-qr-card__code {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
   }
 }

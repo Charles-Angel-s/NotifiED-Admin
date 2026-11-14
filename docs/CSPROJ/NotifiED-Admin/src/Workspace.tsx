@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
 import { getSupabaseClient } from './supabase'
 import './Workspace.css'
 
@@ -21,6 +22,13 @@ export interface DemoEventDetails {
   organizations: string[]
   eligiblePrograms: string[]
   eligibleYearLevels: number[]
+}
+
+function toDateTimeLocal(value?: string) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 export interface DemoOrganizationOfficer {
   name: string
@@ -93,6 +101,8 @@ export interface DemoSubmission {
   status: SubmissionStatus
   reviewNote?: string
   reviewerName?: string
+  publishedEventId?: string
+  qrToken?: string
   eventDetails?: DemoEventDetails
   organizationDetails?: DemoOrganizationDetails
 }
@@ -180,6 +190,7 @@ type WorkspaceProps = {
   onSignOut: () => void
   onAddSubmission: (submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onResubmitOrganizationSubmission: (id: string, submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
+  onResubmitEventSubmission: (id: string, submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onReviewSubmission: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
   onAddOrganizationChangeRequest: (request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onReviewOrganizationChangeRequest: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
@@ -191,6 +202,45 @@ type Filter = 'All' | SubmissionStatus
 function shortName(email: string) {
   const name = email.split('@')[0]?.replace(/[._-]+/g, ' ').trim()
   return name ? name.replace(/\b\w/g, (letter) => letter.toUpperCase()) : 'Demo User'
+}
+
+function safeHttpUrl(value: string) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function downloadEventQr(submission: DemoSubmission) {
+  const svg = document.getElementById(`event-qr-${submission.id}`)
+  if (!(svg instanceof SVGElement)) return
+  const source = new XMLSerializer().serializeToString(svg)
+  const url = URL.createObjectURL(new Blob([source], { type: 'image/svg+xml;charset=utf-8' }))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `${submission.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'event'}-qr.svg`
+  anchor.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function printEventQr(submission: DemoSubmission) {
+  const svg = document.getElementById(`event-qr-${submission.id}`)
+  if (!(svg instanceof SVGElement)) return
+  const printWindow = window.open('', '_blank')
+  if (!printWindow) return
+
+  const style = printWindow.document.createElement('style')
+  style.textContent = 'body{font-family:Arial,sans-serif;text-align:center;padding:32px;color:#172033}h1{font-size:24px}svg{width:320px;height:320px;max-width:80vw}p{color:#52677e}'
+  const heading = printWindow.document.createElement('h1')
+  heading.textContent = submission.title
+  const caption = printWindow.document.createElement('p')
+  caption.textContent = 'Scan with the NotifiED mobile app to open this event.'
+  printWindow.document.head.append(style)
+  printWindow.document.title = `${submission.title} event QR code`
+  printWindow.document.body.replaceChildren(heading, svg.cloneNode(true), caption)
+  window.setTimeout(() => printWindow.print(), 250)
 }
 
 function StatusPill({ status }: { status: SubmissionStatus }) {
@@ -216,6 +266,7 @@ function SubmissionCard({
   const [reviewerName, setReviewerName] = useState(defaultReviewerName)
   const [showApprovalConfirm, setShowApprovalConfirm] = useState(false)
   const [reviewError, setReviewError] = useState('')
+  const posterUrl = safeHttpUrl(submission.eventDetails?.posterUrl ?? '')
 
   async function submitReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -271,7 +322,17 @@ function SubmissionCard({
                 <div><dt>Registration deadline</dt><dd>{submission.eventDetails.registrationDeadline ? new Date(submission.eventDetails.registrationDeadline).toLocaleString() : 'Not specified'}</dd></div>
                 <div><dt>Programs</dt><dd>{submission.eventDetails.eligiblePrograms.length ? submission.eventDetails.eligiblePrograms.join(', ') : 'All programs'}</dd></div>
                 <div><dt>Year levels</dt><dd>{submission.eventDetails.eligibleYearLevels.length ? submission.eventDetails.eligibleYearLevels.join(', ') : 'All year levels'}</dd></div>
-                {submission.eventDetails.posterUrl && <div><dt>Poster</dt><dd>{submission.eventDetails.posterUrl}</dd></div>}
+                {submission.eventDetails.posterUrl && (
+                  <div className="event-poster-detail">
+                    <dt>Poster</dt>
+                    <dd>{posterUrl ? (
+                      <a className="event-poster-preview" href={posterUrl} target="_blank" rel="noreferrer">
+                        <img src={posterUrl} alt={`${submission.title} event poster`} loading="lazy" />
+                        <span>Open full-size poster</span>
+                      </a>
+                    ) : 'Poster link must use http or https.'}</dd>
+                  </div>
+                )}
               </dl>
             </details>
           </>
@@ -306,9 +367,33 @@ function SubmissionCard({
         {submission.reviewNote && (
           <div className="review-note"><strong>{submission.reviewerName ? `${submission.reviewerName}:` : 'Review note:'}</strong> {submission.reviewNote}</div>
         )}
-        {!isAdmin && submission.kind === 'Organization' && submission.status === 'Needs changes' && submission.organizationDetails && (
+        {!isAdmin && submission.kind === 'Event' && submission.status === 'Approved' && submission.qrToken && (
+          <section className="event-qr-card" aria-label={`QR code for ${submission.title}`}>
+            <div className="event-qr-card__copy">
+              <strong>Event QR code</strong>
+              <p>Students can scan this code in the NotifiED mobile app to open this event.</p>
+            </div>
+            <div className="event-qr-card__code">
+              <QRCodeSVG
+                id={`event-qr-${submission.id}`}
+                value={submission.qrToken}
+                size={220}
+                level="M"
+                marginSize={4}
+                title={`QR code for ${submission.title}`}
+              />
+            </div>
+            <div className="event-qr-card__actions">
+              <button className="button button--secondary" type="button" onClick={() => downloadEventQr(submission)}>Download QR (SVG)</button>
+              <button className="button button--primary" type="button" onClick={() => printEventQr(submission)}>Print QR</button>
+            </div>
+          </section>
+        )}
+        {!isAdmin && submission.status === 'Needs changes' && (submission.organizationDetails || submission.eventDetails) && (
           <div className="review-actions">
-            <button className="button button--revision" type="button" onClick={() => onEdit(submission)}>Edit and resubmit</button>
+            <button className="button button--revision" type="button" onClick={() => onEdit(submission)}>
+              {submission.kind === 'Event' ? 'Revise and resubmit event' : 'Edit and resubmit'}
+            </button>
           </div>
         )}
         {isAdmin && submission.status === 'Pending' && (
@@ -367,6 +452,7 @@ function NewSubmissionDialog({
   onClose,
   onSubmit,
   onResubmit,
+  onResubmitEvent,
   email,
   initialKind,
   organizations,
@@ -375,15 +461,17 @@ function NewSubmissionDialog({
   onClose: () => void
   onSubmit: WorkspaceProps['onAddSubmission']
   onResubmit: WorkspaceProps['onResubmitOrganizationSubmission']
+  onResubmitEvent: WorkspaceProps['onResubmitEventSubmission']
   email: string
   initialKind: SubmissionKind
   organizations: DemoOrganization[]
   editingSubmission?: DemoSubmission
 }) {
   const editingDetails = editingSubmission?.organizationDetails
-  const [kind, setKind] = useState<SubmissionKind>(editingSubmission ? 'Organization' : initialKind)
+  const editingEventDetails = editingSubmission?.eventDetails
+  const [kind, setKind] = useState<SubmissionKind>(editingSubmission?.kind ?? initialKind)
   const [title, setTitle] = useState(editingSubmission?.title ?? '')
-  const [organization, setOrganization] = useState('')
+  const [organization, setOrganization] = useState(editingEventDetails?.eventType === 'general' ? editingSubmission?.organization ?? '' : '')
   const [description, setDescription] = useState(editingSubmission?.description ?? '')
   const [organizationGoals, setOrganizationGoals] = useState(editingDetails?.goals ?? '')
   const [organizationCategory, setOrganizationCategory] = useState(editingDetails ? String(editingDetails.categoryId) : '')
@@ -401,21 +489,21 @@ function NewSubmissionDialog({
   const [officers, setOfficers] = useState<Array<{ id: number; name: string; position: string }>>(
     editingDetails?.officers.map((officer, id) => ({ ...officer, id: id + 1 })) ?? [],
   )
-  const [eventType, setEventType] = useState<'organization' | 'general'>('organization')
-  const [category, setCategory] = useState('')
-  const [venue, setVenue] = useState('Auditorium')
-  const [venueDetails, setVenueDetails] = useState('')
-  const [startDateTime, setStartDateTime] = useState('')
-  const [endDateTime, setEndDateTime] = useState('')
-  const [capacity, setCapacity] = useState('')
-  const [registrationRequired, setRegistrationRequired] = useState(true)
-  const [registrationDeadline, setRegistrationDeadline] = useState('')
-  const [posterUrl, setPosterUrl] = useState('')
-  const [contactName, setContactName] = useState('')
-  const [contactEmail, setContactEmail] = useState('')
-  const [selectedOrganizations, setSelectedOrganizations] = useState<string[]>([])
-  const [eligiblePrograms, setEligiblePrograms] = useState<string[]>([])
-  const [eligibleYearLevels, setEligibleYearLevels] = useState<number[]>([])
+  const [eventType, setEventType] = useState<'organization' | 'general'>(editingEventDetails?.eventType ?? 'organization')
+  const [category, setCategory] = useState(editingEventDetails?.category ?? '')
+  const [venue, setVenue] = useState(editingEventDetails?.venue ?? 'Auditorium')
+  const [venueDetails, setVenueDetails] = useState(editingEventDetails?.venueDetails ?? '')
+  const [startDateTime, setStartDateTime] = useState(toDateTimeLocal(editingEventDetails?.startDateTime))
+  const [endDateTime, setEndDateTime] = useState(toDateTimeLocal(editingEventDetails?.endDateTime))
+  const [capacity, setCapacity] = useState(editingEventDetails?.capacity ?? '')
+  const [registrationRequired, setRegistrationRequired] = useState(editingEventDetails?.registrationRequired ?? true)
+  const [registrationDeadline, setRegistrationDeadline] = useState(toDateTimeLocal(editingEventDetails?.registrationDeadline))
+  const [posterUrl, setPosterUrl] = useState(editingEventDetails?.posterUrl ?? '')
+  const [contactName, setContactName] = useState(editingEventDetails?.contactName ?? '')
+  const [contactEmail, setContactEmail] = useState(editingEventDetails?.contactEmail ?? '')
+  const [selectedOrganizations, setSelectedOrganizations] = useState<string[]>(editingEventDetails?.organizations ?? [])
+  const [eligiblePrograms, setEligiblePrograms] = useState<string[]>(editingEventDetails?.eligiblePrograms ?? [])
+  const [eligibleYearLevels, setEligibleYearLevels] = useState<number[]>(editingEventDetails?.eligibleYearLevels ?? [])
   const [formError, setFormError] = useState('')
   const [lookupError, setLookupError] = useState('')
   const [categoryOptions, setCategoryOptions] = useState<Array<{ id: number; name: string }>>([])
@@ -511,7 +599,12 @@ function NewSubmissionDialog({
         eligiblePrograms,
         eligibleYearLevels,
       }
-      await onSubmit({ kind, title: title.trim(), organization: hostLabel, description: description.trim(), submittedBy: email, eventDetails })
+      const eventSubmission = { kind, title: title.trim(), organization: hostLabel, description: description.trim(), submittedBy: email, eventDetails }
+      if (editingSubmission) {
+        await onResubmitEvent(editingSubmission.id, eventSubmission)
+      } else {
+        await onSubmit(eventSubmission)
+      }
     } else {
       const categoryOption = categoryOptions.find((option) => String(option.id) === organizationCategory)
       const schoolOption = schoolOptions.find((option) => String(option.id) === organizationSchool)
@@ -573,7 +666,7 @@ function NewSubmissionDialog({
         <div className="dialog-heading">
           <div>
             <p className="eyebrow">ORGANIZER WORKSPACE</p>
-            <h2 id="new-submission-title">{editingSubmission ? 'Revise organization proposal' : kind === 'Event' ? 'New event submission' : 'New organization proposal'}</h2>
+            <h2 id="new-submission-title">{editingSubmission ? kind === 'Event' ? 'Revise event submission' : 'Revise organization proposal' : kind === 'Event' ? 'New event submission' : 'New organization proposal'}</h2>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="Close form">×</button>
         </div>
@@ -1148,6 +1241,7 @@ export function Workspace({
   onSignOut,
   onAddSubmission,
   onResubmitOrganizationSubmission,
+  onResubmitEventSubmission,
   onReviewSubmission,
   onAddOrganizationChangeRequest,
   onReviewOrganizationChangeRequest,
@@ -1174,9 +1268,9 @@ export function Workspace({
 
   const filters: Filter[] = isAdmin ? ['Pending', 'Approved', 'Needs changes', 'Denied', 'All'] : ['All', 'Pending', 'Approved', 'Needs changes', 'Denied']
 
-  function startOrganizationSubmissionEdit(submission: DemoSubmission) {
+  function startSubmissionEdit(submission: DemoSubmission) {
     setEditingSubmission(submission)
-    setNewSubmissionKind('Organization')
+    setNewSubmissionKind(submission.kind)
     setShowNewSubmission(true)
   }
 
@@ -1283,7 +1377,7 @@ export function Workspace({
             </div>
             <div className="submission-list">
               {visibleSubmissions.length ? visibleSubmissions.map((submission) => (
-                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} onEdit={startOrganizationSubmissionEdit} defaultReviewerName={reviewerName} />
+                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} onEdit={startSubmissionEdit} defaultReviewerName={reviewerName} />
               )) : (
                 <div className="empty-state">
                   <span>✳</span>
@@ -1327,6 +1421,7 @@ export function Workspace({
         onClose={() => { setShowNewSubmission(false); setEditingSubmission(undefined) }}
         onSubmit={onAddSubmission}
         onResubmit={onResubmitOrganizationSubmission}
+        onResubmitEvent={onResubmitEventSubmission}
       />}
       {showOrganizationChangeDialog && (
         <OrganizationChangeDialog
