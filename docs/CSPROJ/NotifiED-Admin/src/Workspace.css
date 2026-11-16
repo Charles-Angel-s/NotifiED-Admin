@@ -839,6 +839,11 @@
   font-size: 10px;
 }
 
+.submission-form input[type="file"] {
+  padding: 8px;
+  cursor: pointer;
+}
+
 .submission-form textarea {
   min-height: 95px;
   resize: vertical;
@@ -959,6 +964,60 @@
 
 .checkbox-grid--years {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.program-school-groups {
+  display: grid;
+  gap: 6px;
+}
+
+.program-school-group {
+  overflow: hidden;
+  border: 1px solid var(--campus-border);
+  border-radius: 7px;
+  background: #fff;
+}
+
+.program-school-group summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  color: var(--campus-primary);
+  font-size: 9px;
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.program-school-group summary span {
+  color: var(--campus-muted);
+  font-size: 8px;
+}
+
+.program-school-group[open] summary {
+  border-bottom: 1px solid var(--campus-border);
+  background: #f8fafc;
+}
+
+.program-school-group .checkbox-grid {
+  padding: 6px 10px 9px;
+}
+
+.event-poster-upload-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.event-poster-current-preview {
+  width: 72px;
+  height: 88px;
+  border: 1px solid var(--campus-border);
+  border-radius: 7px;
+  background: #fff;
+  object-fit: contain;
 }
 
 .registration-toggle {

@@ -113,7 +113,7 @@ function App() {
         .select('*, category:organization_categories(name), school:schools(code,name), contacts:organization_submission_contacts(*), social_links:organization_submission_social_links(*), officers:organization_submission_officers(name,position,student:student(full_name))')
         .order('submitted_at', { ascending: false }),
       client.from('event_submissions')
-        .select('*, category:event_categories(name), venue:venues(name), hosting:event_submission_organizations(is_primary, organization:organizations(name)), programs:event_submission_eligible_programs(program:programs(code)), years:event_submission_eligible_year_levels(year_level)')
+        .select('*, category:event_categories(name), venue:venues(name), hosting:event_submission_organizations(is_primary,organization_role,organization:organizations(name)), programs:event_submission_eligible_programs(program:programs(code)), years:event_submission_eligible_year_levels(year_level)')
         .order('submitted_at', { ascending: false }),
       changeQuery,
       client.from('organizations')
@@ -175,7 +175,12 @@ function App() {
       },
     }))
     const eventSubmissions: DemoSubmission[] = (eventResult.data ?? []).map((row: DbRow) => {
-      const hosting = (row.hosting ?? []).map((item: DbRow) => relation(item.organization)?.name).filter(Boolean)
+      const associatedOrganizations = (row.hosting ?? []).map((item: DbRow) => ({
+        name: relation(item.organization)?.name,
+        role: item.organization_role ?? 'host',
+      })).filter((item: DbRow) => item.name)
+      const hosting = associatedOrganizations.filter((item: DbRow) => item.role === 'host').map((item: DbRow) => item.name)
+      const partners = associatedOrganizations.filter((item: DbRow) => item.role === 'partner').map((item: DbRow) => item.name)
       return {
         id: row.id,
         kind: 'Event',
@@ -203,6 +208,7 @@ function App() {
           contactName: row.contact_name,
           contactEmail: row.contact_email,
           organizations: hosting,
+          partnerOrganizations: partners,
           eligiblePrograms: (row.programs ?? []).map((item: DbRow) => relation(item.program)?.code).filter(Boolean),
           eligibleYearLevels: (row.years ?? []).map((item: DbRow) => item.year_level),
         },
@@ -360,13 +366,17 @@ function App() {
       if (venueError) throw venueError
       if (categoryResult.error) throw categoryResult.error
 
-      let hostingOrganizations: DbRow[] = []
-      if (details.organizations.length) {
-        const { data, error } = await client.from('organizations').select('id,name').in('name', details.organizations)
+      const organizationNames = [...details.organizations, ...details.partnerOrganizations]
+      if (new Set(organizationNames).size !== organizationNames.length) {
+        throw new Error('An organization cannot be both a host and a partner for the same event.')
+      }
+      let eventOrganizations: DbRow[] = []
+      if (organizationNames.length) {
+        const { data, error } = await client.from('organizations').select('id,name').in('name', organizationNames)
         if (error) throw error
-        hostingOrganizations = data ?? []
-        if (hostingOrganizations.length !== details.organizations.length) {
-          throw new Error('One or more hosting organizations are missing from the approved Supabase organization directory.')
+        eventOrganizations = data ?? []
+        if (eventOrganizations.length !== organizationNames.length) {
+          throw new Error('One or more selected organizations are missing from the approved Supabase organization directory.')
         }
       }
 
@@ -400,13 +410,22 @@ function App() {
       if (error) throw error
       id = data.id
 
-      if (hostingOrganizations.length) {
-        const { error: hostError } = await client.from('event_submission_organizations').insert(hostingOrganizations.map((org, index) => ({
+      if (eventOrganizations.length) {
+        const organizationByName = new Map(eventOrganizations.map((org) => [org.name, org]))
+        const hostRows = details.organizations.map((name, index) => ({
           submission_id: data.id,
-          organization_id: org.id,
+          organization_id: organizationByName.get(name)!.id,
           is_primary: index === 0,
-        })))
-        if (hostError) throw hostError
+          organization_role: 'host',
+        }))
+        const partnerRows = details.partnerOrganizations.map((name) => ({
+          submission_id: data.id,
+          organization_id: organizationByName.get(name)!.id,
+          is_primary: false,
+          organization_role: 'partner',
+        }))
+        const { error: organizationError } = await client.from('event_submission_organizations').insert([...hostRows, ...partnerRows])
+        if (organizationError) throw organizationError
       }
       if (programRows.length) {
         const { error: programError } = await client.from('event_submission_eligible_programs').insert(programRows.map((program) => ({ submission_id: data.id, program_id: program.id })))
@@ -469,15 +488,22 @@ function App() {
     if (venueError) throw venueError
     if (categoryResult.error) throw categoryResult.error
 
-    let organizationIds: string[] = []
-    if (details.organizations.length) {
-      const { data, error } = await client.from('organizations').select('id,name').in('name', details.organizations)
+    const organizationNames = [...details.organizations, ...details.partnerOrganizations]
+    if (new Set(organizationNames).size !== organizationNames.length) {
+      throw new Error('An organization cannot be both a host and a partner for the same event.')
+    }
+    let hostOrganizationIds: string[] = []
+    let partnerOrganizationIds: string[] = []
+    if (organizationNames.length) {
+      const { data, error } = await client.from('organizations').select('id,name').in('name', organizationNames).eq('status', 'active')
       if (error) throw error
-      const hostingOrganizations = data ?? []
-      if (hostingOrganizations.length !== details.organizations.length) {
-        throw new Error('One or more hosting organizations are missing from the approved Supabase organization directory.')
+      const selectedOrganizations = data ?? []
+      if (selectedOrganizations.length !== organizationNames.length) {
+        throw new Error('One or more selected organizations are missing from the approved Supabase organization directory.')
       }
-      organizationIds = hostingOrganizations.map((organization: DbRow) => organization.id)
+      const organizationByName = new Map(selectedOrganizations.map((organization: DbRow) => [organization.name, organization]))
+      hostOrganizationIds = details.organizations.map((name) => organizationByName.get(name)!.id)
+      partnerOrganizationIds = details.partnerOrganizations.map((name) => organizationByName.get(name)!.id)
     }
 
     let programIds: number[] = []
@@ -508,7 +534,8 @@ function App() {
       p_poster_url: details.posterUrl || null,
       p_contact_name: details.contactName,
       p_contact_email: details.contactEmail,
-      p_organization_ids: organizationIds,
+      p_host_organization_ids: hostOrganizationIds,
+      p_partner_organization_ids: partnerOrganizationIds,
       p_program_ids: programIds,
       p_year_levels: details.eligibleYearLevels,
     })

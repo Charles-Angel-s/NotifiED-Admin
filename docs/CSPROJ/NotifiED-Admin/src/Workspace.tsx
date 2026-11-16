@@ -20,6 +20,7 @@ export interface DemoEventDetails {
   contactName: string
   contactEmail: string
   organizations: string[]
+  partnerOrganizations: string[]
   eligiblePrograms: string[]
   eligibleYearLevels: number[]
 }
@@ -316,6 +317,8 @@ function SubmissionCard({
               <summary>View full event details</summary>
               <dl>
                 <div><dt>Category</dt><dd>{submission.eventDetails.category || 'Not specified'}</dd></div>
+                <div><dt>{submission.eventDetails.eventType === 'general' ? 'Host name' : 'Hosting organization(s)'}</dt><dd>{submission.eventDetails.eventType === 'general' ? submission.organization : submission.eventDetails.organizations.join(', ') || 'Not specified'}</dd></div>
+                <div><dt>Partner organization(s)</dt><dd>{submission.eventDetails.partnerOrganizations.join(', ') || 'None listed'}</dd></div>
                 <div><dt>Venue details</dt><dd>{submission.eventDetails.venueDetails || 'Not specified'}</dd></div>
                 <div><dt>End time</dt><dd>{new Date(submission.eventDetails.endDateTime).toLocaleString()}</dd></div>
                 <div><dt>Capacity</dt><dd>{submission.eventDetails.capacity || 'Unlimited'}</dd></div>
@@ -499,9 +502,11 @@ function NewSubmissionDialog({
   const [registrationRequired, setRegistrationRequired] = useState(editingEventDetails?.registrationRequired ?? true)
   const [registrationDeadline, setRegistrationDeadline] = useState(toDateTimeLocal(editingEventDetails?.registrationDeadline))
   const [posterUrl, setPosterUrl] = useState(editingEventDetails?.posterUrl ?? '')
+  const [eventPosterFile, setEventPosterFile] = useState<File | null>(null)
   const [contactName, setContactName] = useState(editingEventDetails?.contactName ?? '')
   const [contactEmail, setContactEmail] = useState(editingEventDetails?.contactEmail ?? '')
   const [selectedOrganizations, setSelectedOrganizations] = useState<string[]>(editingEventDetails?.organizations ?? [])
+  const [selectedPartnerOrganizations, setSelectedPartnerOrganizations] = useState<string[]>(editingEventDetails?.partnerOrganizations ?? [])
   const [eligiblePrograms, setEligiblePrograms] = useState<string[]>(editingEventDetails?.eligiblePrograms ?? [])
   const [eligibleYearLevels, setEligibleYearLevels] = useState<number[]>(editingEventDetails?.eligibleYearLevels ?? [])
   const [formError, setFormError] = useState('')
@@ -510,7 +515,7 @@ function NewSubmissionDialog({
   const [schoolOptions, setSchoolOptions] = useState<Array<{ id: number; code: string; name: string }>>([])
   const [eventCategoryOptions, setEventCategoryOptions] = useState<Array<{ id: number; name: string }>>([])
   const [venueOptions, setVenueOptions] = useState<Array<{ id: number; name: string }>>([])
-  const [programOptions, setProgramOptions] = useState<Array<{ id: number; code: string }>>([])
+  const [programOptions, setProgramOptions] = useState<Array<{ id: number; code: string; school_id: number | null }>>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const demoYearLevels = [1, 2, 3, 4, 11, 12]
@@ -525,6 +530,18 @@ function NewSubmissionDialog({
       : [...current, value])
   }
 
+  function toggleHostingOrganization(name: string) {
+    const selecting = !selectedOrganizations.includes(name)
+    setSelectedOrganizations((current) => toggleChoiceValue(name, current))
+    if (selecting) {
+      setSelectedPartnerOrganizations((current) => current.filter((item) => item !== name))
+    }
+  }
+
+  function toggleChoiceValue(value: string, current: string[]) {
+    return current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
+  }
+
   useEffect(() => {
     let isCurrent = true
     async function loadLookups() {
@@ -535,7 +552,7 @@ function NewSubmissionDialog({
           client.from('schools').select('id, code, name').order('name'),
           client.from('event_categories').select('id,name').order('name'),
           client.from('venues').select('id,name').order('name'),
-          client.from('programs').select('id,code').order('code'),
+          client.from('programs').select('id,code,school_id').order('code'),
         ])
         const lookupError = categoryResult.error ?? schoolResult.error ?? eventCategoryResult.error ?? venueResult.error ?? programResult.error
         if (lookupError) throw lookupError
@@ -559,6 +576,14 @@ function NewSubmissionDialog({
     return () => { isCurrent = false }
   }, [])
 
+  const programsBySchool = useMemo(() => schoolOptions
+    .map((school) => ({
+      ...school,
+      programs: programOptions.filter((program) => program.school_id === school.id),
+    }))
+    .filter((school) => school.programs.length > 0), [schoolOptions, programOptions])
+  const unassignedPrograms = programOptions.filter((program) => !schoolOptions.some((school) => school.id === program.school_id))
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFormError('')
@@ -581,6 +606,20 @@ function NewSubmissionDialog({
         return
       }
 
+      let savedPosterUrl = posterUrl.trim()
+      if (eventPosterFile) {
+        const client = getSupabaseClient()
+        const { data: { user }, error: userError } = await client.auth.getUser()
+        if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
+        const extension = eventPosterFile.name.split('.').pop()?.toLowerCase() || 'jpg'
+        const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`
+        const { error: uploadError } = await client.storage
+          .from('event-posters')
+          .upload(filePath, eventPosterFile, { contentType: eventPosterFile.type, upsert: false })
+        if (uploadError) throw new Error(`Poster upload failed: ${uploadError.message}. Check the event-posters Storage bucket and upload policy.`)
+        savedPosterUrl = client.storage.from('event-posters').getPublicUrl(filePath).data.publicUrl
+      }
+
       const hostLabel = eventType === 'general' ? organization.trim() : selectedOrganizations.join(', ')
       const eventDetails: DemoEventDetails = {
         eventType,
@@ -592,10 +631,11 @@ function NewSubmissionDialog({
         capacity,
         registrationRequired,
         registrationDeadline: registrationRequired ? registrationDeadline : '',
-        posterUrl: posterUrl.trim(),
+        posterUrl: savedPosterUrl,
         contactName: contactName.trim(),
         contactEmail: contactEmail.trim(),
         organizations: eventType === 'general' ? [] : selectedOrganizations,
+        partnerOrganizations: selectedPartnerOrganizations,
         eligiblePrograms,
         eligibleYearLevels,
       }
@@ -830,12 +870,24 @@ function NewSubmissionDialog({
                   <p className="field-help">Choose at least one. Multiple organizations can co-host.</p>
                   {organizations.map((item) => (
                     <label className="check-option" key={item.id}>
-                      <input type="checkbox" checked={selectedOrganizations.includes(item.fields.name)} onChange={() => toggleStringChoice(item.fields.name, selectedOrganizations, setSelectedOrganizations)} />
+                      <input type="checkbox" checked={selectedOrganizations.includes(item.fields.name)} onChange={() => toggleHostingOrganization(item.fields.name)} />
                       <span>{item.fields.name}</span>
                     </label>
                   ))}
                 </fieldset>
               )}
+
+              <fieldset className="choice-fieldset">
+                <legend>Partner organization(s) <span className="optional-label">Optional</span></legend>
+                <p className="field-help">Choose any organizations partnering with this event.</p>
+                {organizations.filter((item) => !selectedOrganizations.includes(item.fields.name)).map((item) => (
+                  <label className="check-option" key={item.id}>
+                    <input type="checkbox" checked={selectedPartnerOrganizations.includes(item.fields.name)} onChange={() => toggleStringChoice(item.fields.name, selectedPartnerOrganizations, setSelectedPartnerOrganizations)} />
+                    <span>{item.fields.name}</span>
+                  </label>
+                ))}
+                {!organizations.length && <span className="field-help">No approved organizations are available.</span>}
+              </fieldset>
 
               <label htmlFor="event-description">Event description</label>
               <textarea id="event-description" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Describe the event for students and reviewers." rows={4} required />
@@ -884,8 +936,39 @@ function NewSubmissionDialog({
                 <span>Registration is required</span>
               </label>
 
-              <label htmlFor="poster-url">Poster URL <span className="optional-label">Optional</span></label>
-              <input id="poster-url" type="url" value={posterUrl} onChange={(event) => setPosterUrl(event.target.value)} placeholder="https://example.com/poster.jpg" />
+              <label htmlFor="event-poster">Event poster/photo <span className="optional-label">Optional</span></label>
+              <input
+                id="event-poster"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => {
+                  const file = event.target.files?.[0] ?? null
+                  if (file && !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+                    setFormError('Choose a PNG, JPG, or WebP image.')
+                    event.target.value = ''
+                    return
+                  }
+                  if (file && file.size > 5 * 1024 * 1024) {
+                    setFormError('The event poster must be 5 MB or smaller.')
+                    event.target.value = ''
+                    return
+                  }
+                  setFormError('')
+                  setEventPosterFile(file)
+                }}
+              />
+              {eventPosterFile ? (
+                <div className="event-poster-upload-status">
+                  <span>Selected: {eventPosterFile.name}</span>
+                  <button className="remove-officer" type="button" onClick={() => setEventPosterFile(null)}>Remove selected photo</button>
+                </div>
+              ) : posterUrl ? (
+                <div className="event-poster-upload-status">
+                  <img className="event-poster-current-preview" src={posterUrl} alt="Current event poster" />
+                  <button className="remove-officer" type="button" onClick={() => setPosterUrl('')}>Remove current photo</button>
+                </div>
+              ) : null}
+              <span className="field-help">PNG, JPG, or WebP, up to 5 MB. The photo is uploaded to Supabase Storage.</span>
 
               <div className="form-two-columns">
                 <div>
@@ -902,13 +985,39 @@ function NewSubmissionDialog({
                 <legend>Who can attend? <span className="optional-label">Optional</span></legend>
                 <p className="field-help">Leave both lists empty to open the event to all students.</p>
                 <strong className="field-subheading">Programs</strong>
-                <div className="checkbox-grid">
-                  {programOptions.map((option) => (
-                    <label className="check-option" key={option.id}>
-                      <input type="checkbox" checked={eligiblePrograms.includes(option.code)} onChange={() => toggleStringChoice(option.code, eligiblePrograms, setEligiblePrograms)} />
-                      <span>{option.code}</span>
-                    </label>
-                  ))}
+                <div className="program-school-groups">
+                  {programsBySchool.map((school) => {
+                    const selectedCount = school.programs.filter((program) => eligiblePrograms.includes(program.code)).length
+                    return (
+                      <details className="program-school-group" key={school.id}>
+                        <summary>
+                          <strong>{school.code || school.name}</strong>
+                          <span>{selectedCount ? `${selectedCount} selected` : `${school.programs.length} programs`}</span>
+                        </summary>
+                        <div className="checkbox-grid">
+                          {school.programs.map((option) => (
+                            <label className="check-option" key={option.id}>
+                              <input type="checkbox" checked={eligiblePrograms.includes(option.code)} onChange={() => toggleStringChoice(option.code, eligiblePrograms, setEligiblePrograms)} />
+                              <span>{option.code}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </details>
+                    )
+                  })}
+                  {unassignedPrograms.length > 0 && (
+                    <details className="program-school-group">
+                      <summary><strong>Other programs</strong><span>{unassignedPrograms.length} programs</span></summary>
+                      <div className="checkbox-grid">
+                        {unassignedPrograms.map((option) => (
+                          <label className="check-option" key={option.id}>
+                            <input type="checkbox" checked={eligiblePrograms.includes(option.code)} onChange={() => toggleStringChoice(option.code, eligiblePrograms, setEligiblePrograms)} />
+                            <span>{option.code}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </details>
+                  )}
                 </div>
                 <strong className="field-subheading">Year levels</strong>
                 <div className="checkbox-grid checkbox-grid--years">
