@@ -966,6 +966,19 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.program-option-label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.25;
+}
+
+.program-option-label small {
+  color: var(--campus-muted);
+  font-size: 8px;
+}
+
 .program-school-groups {
   display: grid;
   gap: 6px;
@@ -978,30 +991,98 @@
   background: #fff;
 }
 
-.program-school-group summary {
+.program-school-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 9px 10px;
-  color: var(--campus-primary);
-  font-size: 9px;
-  cursor: pointer;
-  list-style-position: inside;
 }
 
-.program-school-group summary span {
+.program-school-expand {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  color: var(--campus-primary);
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.program-school-expand span {
   color: var(--campus-muted);
   font-size: 8px;
 }
 
-.program-school-group[open] summary {
+.program-school-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 9px;
+}
+
+.program-school-header-actions button {
+  padding: 4px 0;
+  border: 0;
+  color: var(--campus-primary);
+  background: transparent;
+  font-size: 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.program-school-header-actions button:hover,
+.program-school-expand:hover strong {
+  text-decoration: underline;
+}
+
+.program-school-group:has(.checkbox-grid) .program-school-header {
   border-bottom: 1px solid var(--campus-border);
   background: #f8fafc;
 }
 
 .program-school-group .checkbox-grid {
   padding: 6px 10px 9px;
+}
+
+.audience-actions,
+.program-school-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 0 12px;
+}
+
+.audience-actions .button {
+  min-height: 32px;
+  padding: 6px 10px;
+  font-size: 9px;
+}
+
+.audience-status {
+  margin: -4px 0 12px;
+  color: var(--campus-muted);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.audience-actions--years {
+  margin: 6px 0;
+}
+
+.outsider-toggle {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff;
 }
 
 .event-poster-upload-status {

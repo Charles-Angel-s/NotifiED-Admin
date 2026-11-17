@@ -16,6 +16,7 @@ export interface DemoEventDetails {
   capacity: string
   registrationRequired: boolean
   registrationDeadline: string
+  openToOutsiders: boolean
   posterUrl: string
   contactName: string
   contactEmail: string
@@ -69,6 +70,12 @@ export interface OrganizationFields {
 type OrganizationScalarField = Exclude<keyof OrganizationFields, 'contacts' | 'socialLinks'>
 
 const ORGANIZATION_CATEGORIES = [
+  'Academic',
+  'Performing Arts Group',
+  'Socio-civic',
+  'Special Interest Organizations',
+] as const
+const EVENT_CATEGORIES = [
   'Academic',
   'Performing Arts Group',
   'Socio-civic',
@@ -311,7 +318,7 @@ function SubmissionCard({
               <span><strong>Date</strong>{new Date(submission.eventDetails.startDateTime).toLocaleString()}</span>
               <span><strong>Contact</strong>{submission.eventDetails.contactName} · {submission.eventDetails.contactEmail}</span>
               <span><strong>Registration</strong>{submission.eventDetails.registrationRequired ? 'Required' : 'Not required'}</span>
-              <span><strong>Audience</strong>{submission.eventDetails.eligiblePrograms.length || submission.eventDetails.eligibleYearLevels.length ? 'Selected programs / year levels' : 'Open to all students'}</span>
+              <span><strong>Audience</strong>{submission.eventDetails.eligiblePrograms.length || submission.eventDetails.eligibleYearLevels.length ? 'Selected programs / year levels' : 'Open to all APC students'}{submission.eventDetails.openToOutsiders ? ' + outsiders welcome' : ''}</span>
             </div>
             <details className="event-details-more">
               <summary>View full event details</summary>
@@ -325,6 +332,7 @@ function SubmissionCard({
                 <div><dt>Registration deadline</dt><dd>{submission.eventDetails.registrationDeadline ? new Date(submission.eventDetails.registrationDeadline).toLocaleString() : 'Not specified'}</dd></div>
                 <div><dt>Programs</dt><dd>{submission.eventDetails.eligiblePrograms.length ? submission.eventDetails.eligiblePrograms.join(', ') : 'All programs'}</dd></div>
                 <div><dt>Year levels</dt><dd>{submission.eventDetails.eligibleYearLevels.length ? submission.eventDetails.eligibleYearLevels.join(', ') : 'All year levels'}</dd></div>
+                <div><dt>Outsiders</dt><dd>{submission.eventDetails.openToOutsiders ? 'Welcome' : 'Not included'}</dd></div>
                 {submission.eventDetails.posterUrl && (
                   <div className="event-poster-detail">
                     <dt>Poster</dt>
@@ -494,13 +502,14 @@ function NewSubmissionDialog({
   )
   const [eventType, setEventType] = useState<'organization' | 'general'>(editingEventDetails?.eventType ?? 'organization')
   const [category, setCategory] = useState(editingEventDetails?.category ?? '')
-  const [venue, setVenue] = useState(editingEventDetails?.venue ?? 'Auditorium')
+  const [venue, setVenue] = useState(editingEventDetails?.venue ?? '')
   const [venueDetails, setVenueDetails] = useState(editingEventDetails?.venueDetails ?? '')
   const [startDateTime, setStartDateTime] = useState(toDateTimeLocal(editingEventDetails?.startDateTime))
   const [endDateTime, setEndDateTime] = useState(toDateTimeLocal(editingEventDetails?.endDateTime))
   const [capacity, setCapacity] = useState(editingEventDetails?.capacity ?? '')
   const [registrationRequired, setRegistrationRequired] = useState(editingEventDetails?.registrationRequired ?? true)
   const [registrationDeadline, setRegistrationDeadline] = useState(toDateTimeLocal(editingEventDetails?.registrationDeadline))
+  const [openToOutsiders, setOpenToOutsiders] = useState(editingEventDetails?.openToOutsiders ?? false)
   const [posterUrl, setPosterUrl] = useState(editingEventDetails?.posterUrl ?? '')
   const [eventPosterFile, setEventPosterFile] = useState<File | null>(null)
   const [contactName, setContactName] = useState(editingEventDetails?.contactName ?? '')
@@ -509,13 +518,15 @@ function NewSubmissionDialog({
   const [selectedPartnerOrganizations, setSelectedPartnerOrganizations] = useState<string[]>(editingEventDetails?.partnerOrganizations ?? [])
   const [eligiblePrograms, setEligiblePrograms] = useState<string[]>(editingEventDetails?.eligiblePrograms ?? [])
   const [eligibleYearLevels, setEligibleYearLevels] = useState<number[]>(editingEventDetails?.eligibleYearLevels ?? [])
+  const [expandedProgramSchools, setExpandedProgramSchools] = useState<number[]>([])
+  const [otherProgramsExpanded, setOtherProgramsExpanded] = useState(false)
   const [formError, setFormError] = useState('')
   const [lookupError, setLookupError] = useState('')
   const [categoryOptions, setCategoryOptions] = useState<Array<{ id: number; name: string }>>([])
   const [schoolOptions, setSchoolOptions] = useState<Array<{ id: number; code: string; name: string }>>([])
   const [eventCategoryOptions, setEventCategoryOptions] = useState<Array<{ id: number; name: string }>>([])
   const [venueOptions, setVenueOptions] = useState<Array<{ id: number; name: string }>>([])
-  const [programOptions, setProgramOptions] = useState<Array<{ id: number; code: string; school_id: number | null }>>([])
+  const [programOptions, setProgramOptions] = useState<Array<{ id: number; code: string; name: string; school_id: number | null }>>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const demoYearLevels = [1, 2, 3, 4, 11, 12]
@@ -528,6 +539,25 @@ function NewSubmissionDialog({
     setEligibleYearLevels((current) => current.includes(value)
       ? current.filter((item) => item !== value)
       : [...current, value])
+  }
+
+  function openEventToAll() {
+    setEligiblePrograms([])
+    setEligibleYearLevels([])
+  }
+
+  function selectAllPrograms() {
+    setEligiblePrograms(programOptions.map((program) => program.code))
+  }
+
+  function selectAllYearLevels() {
+    setEligibleYearLevels(demoYearLevels)
+  }
+
+  function toggleProgramSchool(schoolId: number) {
+    setExpandedProgramSchools((current) => current.includes(schoolId)
+      ? current.filter((id) => id !== schoolId)
+      : [...current, schoolId])
   }
 
   function toggleHostingOrganization(name: string) {
@@ -552,7 +582,7 @@ function NewSubmissionDialog({
           client.from('schools').select('id, code, name').order('name'),
           client.from('event_categories').select('id,name').order('name'),
           client.from('venues').select('id,name').order('name'),
-          client.from('programs').select('id,code,school_id').order('code'),
+          client.from('programs').select('id,code,name,school_id').order('name'),
         ])
         const lookupError = categoryResult.error ?? schoolResult.error ?? eventCategoryResult.error ?? venueResult.error ?? programResult.error
         if (lookupError) throw lookupError
@@ -563,7 +593,7 @@ function NewSubmissionDialog({
             return category ? [category] : []
           }))
           setSchoolOptions(schoolResult.data ?? [])
-          setEventCategoryOptions(eventCategoryResult.data ?? [])
+          setEventCategoryOptions((eventCategoryResult.data ?? []).filter((option) => EVENT_CATEGORIES.includes(option.name as typeof EVENT_CATEGORIES[number])))
           setVenueOptions(venueResult.data ?? [])
           setProgramOptions(programResult.data ?? [])
           setLookupError('')
@@ -583,6 +613,7 @@ function NewSubmissionDialog({
     }))
     .filter((school) => school.programs.length > 0), [schoolOptions, programOptions])
   const unassignedPrograms = programOptions.filter((program) => !schoolOptions.some((school) => school.id === program.school_id))
+  const isOpenToAllStudents = eligiblePrograms.length === 0 && eligibleYearLevels.length === 0
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -631,6 +662,7 @@ function NewSubmissionDialog({
         capacity,
         registrationRequired,
         registrationDeadline: registrationRequired ? registrationDeadline : '',
+        openToOutsiders,
         posterUrl: savedPosterUrl,
         contactName: contactName.trim(),
         contactEmail: contactEmail.trim(),
@@ -902,9 +934,10 @@ function NewSubmissionDialog({
                 </div>
                 <div>
                   <label htmlFor="event-venue">Venue</label>
-                  <select id="event-venue" value={venue} onChange={(event) => setVenue(event.target.value)} required>
-                    {venueOptions.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}
-                  </select>
+                  <input id="event-venue" list="event-venue-options" value={venue} onChange={(event) => setVenue(event.target.value)} placeholder="Type a venue name" required />
+                  <datalist id="event-venue-options">
+                    {venueOptions.map((option) => <option key={option.id} value={option.name} />)}
+                  </datalist>
                 </div>
               </div>
               <label htmlFor="venue-details">Venue details <span className="optional-label">Optional</span></label>
@@ -983,43 +1016,79 @@ function NewSubmissionDialog({
 
               <fieldset className="choice-fieldset">
                 <legend>Who can attend? <span className="optional-label">Optional</span></legend>
-                <p className="field-help">Leave both lists empty to open the event to all students.</p>
+                <p className="field-help">Open to all APC students clears program and year restrictions. Outsiders are controlled separately below.</p>
+                <div className="audience-actions">
+                  <button className="button button--secondary" type="button" onClick={selectAllPrograms} disabled={!programOptions.length}>Select all programs</button>
+                  <button
+                    className={`button ${isOpenToAllStudents ? 'button--primary' : 'button--secondary'}`}
+                    type="button"
+                    onClick={openEventToAll}
+                    aria-pressed={isOpenToAllStudents}
+                  >
+                    {isOpenToAllStudents ? 'Open to all APC students (active)' : 'Open to all APC students'}
+                  </button>
+                </div>
+                <p className="audience-status" role="status">
+                  {isOpenToAllStudents
+                    ? 'Current audience: all APC programs and year levels.'
+                    : `Current audience: ${eligiblePrograms.length ? `${eligiblePrograms.length} selected program${eligiblePrograms.length === 1 ? '' : 's'}` : 'all programs'}${eligibleYearLevels.length ? `, ${eligibleYearLevels.length} selected year level${eligibleYearLevels.length === 1 ? '' : 's'}` : ', all year levels'}.`}
+                </p>
                 <strong className="field-subheading">Programs</strong>
                 <div className="program-school-groups">
                   {programsBySchool.map((school) => {
                     const selectedCount = school.programs.filter((program) => eligiblePrograms.includes(program.code)).length
                     return (
-                      <details className="program-school-group" key={school.id}>
-                        <summary>
-                          <strong>{school.code || school.name}</strong>
-                          <span>{selectedCount ? `${selectedCount} selected` : `${school.programs.length} programs`}</span>
-                        </summary>
-                        <div className="checkbox-grid">
+                      <div className="program-school-group" key={school.id}>
+                        <div className="program-school-header">
+                          <button className="program-school-expand" type="button" aria-expanded={expandedProgramSchools.includes(school.id)} onClick={() => toggleProgramSchool(school.id)}>
+                            <strong>{school.code || school.name}</strong>
+                            <span>{selectedCount ? `${selectedCount} selected` : `${school.programs.length} programs`}</span>
+                          </button>
+                          <div className="program-school-header-actions">
+                            <button type="button" onClick={() => setEligiblePrograms((current) => Array.from(new Set([...current, ...school.programs.map((program) => program.code)])))}>Select all</button>
+                            <button type="button" onClick={() => setEligiblePrograms((current) => current.filter((code) => !school.programs.some((program) => program.code === code)))}>Clear</button>
+                          </div>
+                        </div>
+                        {expandedProgramSchools.includes(school.id) && <div className="checkbox-grid">
                           {school.programs.map((option) => (
                             <label className="check-option" key={option.id}>
                               <input type="checkbox" checked={eligiblePrograms.includes(option.code)} onChange={() => toggleStringChoice(option.code, eligiblePrograms, setEligiblePrograms)} />
-                              <span>{option.code}</span>
+                              <span className="program-option-label"><span>{option.name}</span><small>{option.code}</small></span>
                             </label>
                           ))}
-                        </div>
-                      </details>
+                        </div>}
+                      </div>
                     )
                   })}
                   {unassignedPrograms.length > 0 && (
-                    <details className="program-school-group">
-                      <summary><strong>Other programs</strong><span>{unassignedPrograms.length} programs</span></summary>
-                      <div className="checkbox-grid">
+                    <div className="program-school-group">
+                      <div className="program-school-header">
+                        <button className="program-school-expand" type="button" aria-expanded={otherProgramsExpanded} onClick={() => setOtherProgramsExpanded((current) => !current)}>
+                          <strong>Other programs</strong>
+                          <span>{unassignedPrograms.filter((program) => eligiblePrograms.includes(program.code)).length
+                            ? `${unassignedPrograms.filter((program) => eligiblePrograms.includes(program.code)).length} selected`
+                            : `${unassignedPrograms.length} programs`}</span>
+                        </button>
+                        <div className="program-school-header-actions">
+                          <button type="button" onClick={() => setEligiblePrograms((current) => Array.from(new Set([...current, ...unassignedPrograms.map((program) => program.code)])))}>Select all</button>
+                          <button type="button" onClick={() => setEligiblePrograms((current) => current.filter((code) => !unassignedPrograms.some((program) => program.code === code)))}>Clear</button>
+                        </div>
+                      </div>
+                      {otherProgramsExpanded && <div className="checkbox-grid">
                         {unassignedPrograms.map((option) => (
                           <label className="check-option" key={option.id}>
                             <input type="checkbox" checked={eligiblePrograms.includes(option.code)} onChange={() => toggleStringChoice(option.code, eligiblePrograms, setEligiblePrograms)} />
-                            <span>{option.code}</span>
+                            <span className="program-option-label"><span>{option.name}</span><small>{option.code}</small></span>
                           </label>
                         ))}
-                      </div>
-                    </details>
+                      </div>}
+                    </div>
                   )}
                 </div>
                 <strong className="field-subheading">Year levels</strong>
+                <div className="audience-actions audience-actions--years">
+                  <button className="button button--secondary" type="button" onClick={selectAllYearLevels}>Select all year levels</button>
+                </div>
                 <div className="checkbox-grid checkbox-grid--years">
                   {demoYearLevels.map((year) => (
                     <label className="check-option" key={year}>
@@ -1028,6 +1097,10 @@ function NewSubmissionDialog({
                     </label>
                   ))}
                 </div>
+                <label className="check-option outsider-toggle">
+                  <input type="checkbox" checked={openToOutsiders} onChange={(event) => setOpenToOutsiders(event.target.checked)} />
+                  <span>Outsiders are welcome to attend</span>
+                </label>
               </fieldset>
             </>
           )}

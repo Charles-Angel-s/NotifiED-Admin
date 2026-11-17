@@ -5,6 +5,7 @@ import DashboardScreen from './DashboardScreen';
 import EventsScreen from './EventsScreen';
 import CalendarScreen from './CalendarScreen';
 import ProfileScreen from './ProfileScreen';
+import OrganizationScreen from './OrganizationScreen';
 import { colors } from '../theme';
 
 const Tab = createBottomTabNavigator();
@@ -38,6 +39,11 @@ export default function MainTabs() {
         name="Calendar"
         component={CalendarScreen}
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="🗓️" focused={focused} /> }}
+      />
+      <Tab.Screen
+        name="Organizations"
+        component={OrganizationScreen}
+        options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="O" focused={focused} /> }}
       />
       <Tab.Screen
         name="Profile"

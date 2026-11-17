@@ -204,6 +204,7 @@ function App() {
           capacity: row.capacity == null ? '' : String(row.capacity),
           registrationRequired: row.registration_required,
           registrationDeadline: row.registration_deadline ?? '',
+          openToOutsiders: row.open_to_outsiders ?? false,
           posterUrl: row.poster_url ?? '',
           contactName: row.contact_name,
           contactEmail: row.contact_email,
@@ -357,13 +358,14 @@ function App() {
       if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
 
       const details = submission.eventDetails
-      const [{ data: venue, error: venueError }, categoryResult] = await Promise.all([
-        client.from('venues').select('id').eq('name', details.venue).single(),
+      const [{ data: venueId, error: venueError }, categoryResult] = await Promise.all([
+        client.rpc('get_or_create_event_venue', { p_venue_name: details.venue }),
         details.category
           ? client.from('event_categories').select('id').eq('name', details.category).single()
           : Promise.resolve({ data: null, error: null }),
       ])
       if (venueError) throw venueError
+      if (!venueId) throw new Error('Enter a venue before submitting this event.')
       if (categoryResult.error) throw categoryResult.error
 
       const organizationNames = [...details.organizations, ...details.partnerOrganizations]
@@ -395,13 +397,14 @@ function App() {
         title: submission.title,
         description: submission.description,
         category_id: categoryResult.data?.id ?? null,
-        venue_id: venue.id,
+        venue_id: venueId,
         venue_details: details.venueDetails || null,
         start_datetime: details.startDateTime,
         end_datetime: details.endDateTime,
         capacity: details.capacity ? Number(details.capacity) : null,
         registration_required: details.registrationRequired,
         registration_deadline: details.registrationDeadline || null,
+        open_to_outsiders: details.openToOutsiders,
         poster_url: details.posterUrl || null,
         contact_name: details.contactName,
         contact_email: details.contactEmail,
@@ -479,13 +482,14 @@ function App() {
     if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
 
     const details = submission.eventDetails
-    const [{ data: venue, error: venueError }, categoryResult] = await Promise.all([
-      client.from('venues').select('id').eq('name', details.venue).single(),
+    const [{ data: venueId, error: venueError }, categoryResult] = await Promise.all([
+      client.rpc('get_or_create_event_venue', { p_venue_name: details.venue }),
       details.category
         ? client.from('event_categories').select('id').eq('name', details.category).single()
         : Promise.resolve({ data: null, error: null }),
     ])
     if (venueError) throw venueError
+    if (!venueId) throw new Error('Enter a venue before resubmitting this event.')
     if (categoryResult.error) throw categoryResult.error
 
     const organizationNames = [...details.organizations, ...details.partnerOrganizations]
@@ -524,7 +528,7 @@ function App() {
       p_title: submission.title,
       p_description: submission.description,
       p_category_id: categoryResult.data?.id ?? null,
-      p_venue_id: venue.id,
+      p_venue_id: venueId,
       p_venue_details: details.venueDetails || null,
       p_start_datetime: details.startDateTime,
       p_end_datetime: details.endDateTime,
@@ -538,6 +542,7 @@ function App() {
       p_partner_organization_ids: partnerOrganizationIds,
       p_program_ids: programIds,
       p_year_levels: details.eligibleYearLevels,
+      p_open_to_outsiders: details.openToOutsiders,
     })
     if (error) throw error
 
