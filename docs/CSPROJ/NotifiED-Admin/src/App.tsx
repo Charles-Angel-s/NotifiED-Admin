@@ -113,7 +113,7 @@ function App() {
         .select('*, category:organization_categories(name), school:schools(code,name), contacts:organization_submission_contacts(*), social_links:organization_submission_social_links(*), officers:organization_submission_officers(name,position,student:student(full_name))')
         .order('submitted_at', { ascending: false }),
       client.from('event_submissions')
-        .select('*, category:event_categories(name), venue:venues(name), hosting:event_submission_organizations(is_primary,organization_role,organization:organizations(name)), programs:event_submission_eligible_programs(program:programs(code)), years:event_submission_eligible_year_levels(year_level)')
+        .select('*, category:event_categories(name), venue:venues(name), hosting:event_submission_organizations(is_primary,organization_role,organization:organizations(name)), programs:event_submission_eligible_programs(program:programs(code)), years:event_submission_eligible_year_levels(year_level), questions:event_submission_registration_questions(id,prompt,answer_type,is_required,options,sort_order)')
         .order('submitted_at', { ascending: false }),
       changeQuery,
       client.from('organizations')
@@ -212,6 +212,13 @@ function App() {
           partnerOrganizations: partners,
           eligiblePrograms: (row.programs ?? []).map((item: DbRow) => relation(item.program)?.code).filter(Boolean),
           eligibleYearLevels: (row.years ?? []).map((item: DbRow) => item.year_level),
+          registrationQuestions: (row.questions ?? []).map((question: DbRow) => ({
+            id: question.id,
+            prompt: question.prompt,
+            answerType: question.answer_type,
+            required: question.is_required,
+            options: question.options ?? [],
+          })),
         },
       }
     })
@@ -438,6 +445,17 @@ function App() {
         const { error: yearError } = await client.from('event_submission_eligible_year_levels').insert(details.eligibleYearLevels.map((yearLevel) => ({ submission_id: data.id, year_level: yearLevel })))
         if (yearError) throw yearError
       }
+      if (details.registrationQuestions?.length) {
+        const { error: questionsError } = await client.from('event_submission_registration_questions').insert(details.registrationQuestions.map((question, sortOrder) => ({
+          submission_id: data.id,
+          prompt: question.prompt,
+          answer_type: question.answerType,
+          is_required: question.required,
+          options: question.options,
+          sort_order: sortOrder,
+        })))
+        if (questionsError) throw questionsError
+      }
     }
 
     setSubmissions((current) => [{
@@ -543,6 +561,12 @@ function App() {
       p_program_ids: programIds,
       p_year_levels: details.eligibleYearLevels,
       p_open_to_outsiders: details.openToOutsiders,
+      p_registration_questions: (details.registrationQuestions ?? []).map((question) => ({
+        prompt: question.prompt,
+        answer_type: question.answerType,
+        is_required: question.required,
+        options: question.options,
+      })),
     })
     if (error) throw error
 

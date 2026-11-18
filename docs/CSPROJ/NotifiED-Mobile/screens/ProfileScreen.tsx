@@ -3,6 +3,7 @@ import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   ScrollView, ActivityIndicator, Alert, Modal,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { clearSession, getSession } from '../utils/auth';
 import { supabase } from '../utils/supabase';
 
@@ -189,22 +190,23 @@ export default function ProfileScreen({ navigation }: any) {
 
   if (loading) {
     return (
-      <View style={[styles.container, styles.centered]}>
+      <SafeAreaView style={[styles.container, styles.centered]} edges={['top']}>
         <ActivityIndicator size="large" color="#FFC107" />
-      </View>
+      </SafeAreaView>
     );
   }
 
   if (!student) {
     return (
-      <View style={[styles.container, styles.centered]}>
+      <SafeAreaView style={[styles.container, styles.centered]} edges={['top']}>
         <Text style={styles.emptyText}>Could not load your profile.</Text>
-      </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
+    <SafeAreaView style={styles.container} edges={['top']}>
+    <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
       <Text style={styles.heading}>Profile</Text>
 
       <View style={styles.card}>
@@ -385,6 +387,7 @@ export default function ProfileScreen({ navigation }: any) {
         </View>
       </Modal>
     </ScrollView>
+    </SafeAreaView>
   );
 }
 

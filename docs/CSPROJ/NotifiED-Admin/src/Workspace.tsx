@@ -6,6 +6,14 @@ import './Workspace.css'
 export type DemoRole = 'organizer' | 'admin'
 export type SubmissionKind = 'Organization' | 'Event'
 export type SubmissionStatus = 'Pending' | 'Approved' | 'Denied' | 'Needs changes'
+export type RegistrationQuestionType = 'short_text' | 'long_text' | 'single_choice'
+export interface DemoRegistrationQuestion {
+  id: string
+  prompt: string
+  answerType: RegistrationQuestionType
+  required: boolean
+  options: string[]
+}
 export interface DemoEventDetails {
   eventType: 'organization' | 'general'
   venue: string
@@ -24,6 +32,7 @@ export interface DemoEventDetails {
   partnerOrganizations: string[]
   eligiblePrograms: string[]
   eligibleYearLevels: number[]
+  registrationQuestions?: DemoRegistrationQuestion[]
 }
 
 function toDateTimeLocal(value?: string) {
@@ -206,6 +215,7 @@ type WorkspaceProps = {
 }
 
 type Filter = 'All' | SubmissionStatus
+type SubmissionKindFilter = 'All' | SubmissionKind
 
 function shortName(email: string) {
   const name = email.split('@')[0]?.replace(/[._-]+/g, ' ').trim()
@@ -333,6 +343,11 @@ function SubmissionCard({
                 <div><dt>Programs</dt><dd>{submission.eventDetails.eligiblePrograms.length ? submission.eventDetails.eligiblePrograms.join(', ') : 'All programs'}</dd></div>
                 <div><dt>Year levels</dt><dd>{submission.eventDetails.eligibleYearLevels.length ? submission.eventDetails.eligibleYearLevels.join(', ') : 'All year levels'}</dd></div>
                 <div><dt>Outsiders</dt><dd>{submission.eventDetails.openToOutsiders ? 'Welcome' : 'Not included'}</dd></div>
+                <div><dt>Additional registration questions</dt><dd>{submission.eventDetails.registrationQuestions?.length
+                  ? <ul className="registration-question-review-list">{submission.eventDetails.registrationQuestions.map((question) => <li key={question.id}>
+                    <strong>{question.prompt}</strong> <span>{question.required ? 'Required' : 'Optional'} · {question.answerType === 'short_text' ? 'Short text' : question.answerType === 'long_text' ? 'Long text' : `Single choice: ${question.options.join(', ')}`}</span>
+                  </li>)}</ul>
+                  : 'None'}</dd></div>
                 {submission.eventDetails.posterUrl && (
                   <div className="event-poster-detail">
                     <dt>Poster</dt>
@@ -518,6 +533,10 @@ function NewSubmissionDialog({
   const [selectedPartnerOrganizations, setSelectedPartnerOrganizations] = useState<string[]>(editingEventDetails?.partnerOrganizations ?? [])
   const [eligiblePrograms, setEligiblePrograms] = useState<string[]>(editingEventDetails?.eligiblePrograms ?? [])
   const [eligibleYearLevels, setEligibleYearLevels] = useState<number[]>(editingEventDetails?.eligibleYearLevels ?? [])
+  const [registrationQuestions, setRegistrationQuestions] = useState<DemoRegistrationQuestion[]>(editingEventDetails?.registrationQuestions?.map((question) => ({
+    ...question,
+    id: question.id || crypto.randomUUID(),
+  })) ?? [])
   const [expandedProgramSchools, setExpandedProgramSchools] = useState<number[]>([])
   const [otherProgramsExpanded, setOtherProgramsExpanded] = useState(false)
   const [formError, setFormError] = useState('')
@@ -552,6 +571,26 @@ function NewSubmissionDialog({
 
   function selectAllYearLevels() {
     setEligibleYearLevels(demoYearLevels)
+  }
+
+  function addRegistrationQuestion() {
+    setRegistrationQuestions((current) => [...current, {
+      id: crypto.randomUUID(),
+      prompt: '',
+      answerType: 'short_text',
+      required: false,
+      options: [],
+    }])
+  }
+
+  function updateRegistrationQuestion(id: string, updates: Partial<DemoRegistrationQuestion>) {
+    setRegistrationQuestions((current) => current.map((question) => question.id === id ? { ...question, ...updates } : question))
+  }
+
+  function updateRegistrationQuestionOption(questionId: string, optionIndex: number, value: string) {
+    setRegistrationQuestions((current) => current.map((question) => question.id === questionId
+      ? { ...question, options: question.options.map((option, index) => index === optionIndex ? value : option) }
+      : question))
   }
 
   function toggleProgramSchool(schoolId: number) {
@@ -636,6 +675,17 @@ function NewSubmissionDialog({
         setFormError('Choose at least one hosting organization for an organization event.')
         return
       }
+      const activeRegistrationQuestions = registrationRequired ? registrationQuestions : []
+      if (activeRegistrationQuestions.some((question) => !question.prompt.trim())) {
+        setFormError('Enter the text for each additional registration question.')
+        return
+      }
+      if (activeRegistrationQuestions.some((question) => question.answerType === 'single_choice'
+        && (question.options.filter((option) => option.trim()).length < 2
+          || new Set(question.options.map((option) => option.trim().toLowerCase()).filter(Boolean)).size !== question.options.filter((option) => option.trim()).length))) {
+        setFormError('Each single-choice question needs at least two unique answer options.')
+        return
+      }
 
       let savedPosterUrl = posterUrl.trim()
       if (eventPosterFile) {
@@ -670,6 +720,11 @@ function NewSubmissionDialog({
         partnerOrganizations: selectedPartnerOrganizations,
         eligiblePrograms,
         eligibleYearLevels,
+        registrationQuestions: activeRegistrationQuestions.map((question) => ({
+          ...question,
+          prompt: question.prompt.trim(),
+          options: question.answerType === 'single_choice' ? question.options.map((option) => option.trim()).filter(Boolean) : [],
+        })),
       }
       const eventSubmission = { kind, title: title.trim(), organization: hostLabel, description: description.trim(), submittedBy: email, eventDetails }
       if (editingSubmission) {
@@ -968,6 +1023,64 @@ function NewSubmissionDialog({
                 <input type="checkbox" checked={registrationRequired} onChange={(event) => setRegistrationRequired(event.target.checked)} />
                 <span>Registration is required</span>
               </label>
+
+              <fieldset className="choice-fieldset registration-questions-fieldset" disabled={!registrationRequired}>
+                <legend>Additional registration questions <span className="optional-label">Optional</span></legend>
+                <p className="field-help">Ask for event-specific information after students review their profile. These questions are available when registration is required.</p>
+                {registrationRequired && registrationQuestions.map((question, index) => (
+                  <div className="registration-question-card" key={question.id}>
+                    <div className="registration-question-card__top">
+                      <strong>Question {index + 1}</strong>
+                      <button className="remove-officer" type="button" onClick={() => setRegistrationQuestions((current) => current.filter((item) => item.id !== question.id))}>Remove</button>
+                    </div>
+                    <label htmlFor={`registration-question-${question.id}`}>Question</label>
+                    <input
+                      id={`registration-question-${question.id}`}
+                      value={question.prompt}
+                      maxLength={300}
+                      onChange={(event) => updateRegistrationQuestion(question.id, { prompt: event.target.value })}
+                      placeholder="e.g. Do you have any dietary requirements?"
+                    />
+                    <div className="form-two-columns registration-question-card__settings">
+                      <div>
+                        <label htmlFor={`registration-question-type-${question.id}`}>Answer type</label>
+                        <select
+                          id={`registration-question-type-${question.id}`}
+                          value={question.answerType}
+                          onChange={(event) => {
+                            const answerType = event.target.value as RegistrationQuestionType
+                            updateRegistrationQuestion(question.id, {
+                              answerType,
+                              options: answerType === 'single_choice' ? (question.options.length ? question.options : ['', '']) : [],
+                            })
+                          }}
+                        >
+                          <option value="short_text">Short text</option>
+                          <option value="long_text">Long text</option>
+                          <option value="single_choice">Single choice</option>
+                        </select>
+                      </div>
+                      <label className="check-option registration-question-required">
+                        <input type="checkbox" checked={question.required} onChange={(event) => updateRegistrationQuestion(question.id, { required: event.target.checked })} />
+                        <span>Required for students</span>
+                      </label>
+                    </div>
+                    {question.answerType === 'single_choice' && <div className="registration-question-options">
+                      <strong className="field-subheading">Answer options</strong>
+                      {question.options.map((option, optionIndex) => (
+                        <div className="registration-question-option" key={`${question.id}-${optionIndex}`}>
+                          <input aria-label={`Question ${index + 1}, answer option ${optionIndex + 1}`} value={option} maxLength={120} onChange={(event) => updateRegistrationQuestionOption(question.id, optionIndex, event.target.value)} placeholder={`Option ${optionIndex + 1}`} />
+                          <button className="remove-officer" type="button" disabled={question.options.length <= 2} onClick={() => updateRegistrationQuestion(question.id, { options: question.options.filter((_, itemIndex) => itemIndex !== optionIndex) })}>Remove</button>
+                        </div>
+                      ))}
+                      <button className="button button--secondary" type="button" disabled={question.options.length >= 20} onClick={() => updateRegistrationQuestion(question.id, { options: [...question.options, ''] })}>+ Add answer option</button>
+                    </div>}
+                  </div>
+                ))}
+                {registrationRequired && <button className="button button--secondary registration-question-add" type="button" onClick={addRegistrationQuestion} disabled={registrationQuestions.length >= 10}>+ Add a question</button>}
+                {!registrationRequired && <p className="field-help">Turn on event registration to add custom questions.</p>}
+                {registrationQuestions.length >= 10 && <p className="field-help">You can add up to 10 additional questions.</p>}
+              </fieldset>
 
               <label htmlFor="event-poster">Event poster/photo <span className="optional-label">Optional</span></label>
               <input
@@ -1429,6 +1542,7 @@ export function Workspace({
   onReviewOrganizationChangeRequest,
 }: WorkspaceProps) {
   const [filter, setFilter] = useState<Filter>(role === 'admin' ? 'Pending' : 'All')
+  const [kindFilter, setKindFilter] = useState<SubmissionKindFilter>('All')
   const [showNewSubmission, setShowNewSubmission] = useState(false)
   const [editingSubmission, setEditingSubmission] = useState<DemoSubmission | undefined>()
   const [newSubmissionKind, setNewSubmissionKind] = useState<SubmissionKind>('Event')
@@ -1443,10 +1557,11 @@ export function Workspace({
   const changesCount = roleSubmissions.filter((submission) => submission.status === 'Needs changes').length
 
   const visibleSubmissions = useMemo(() => {
-    return filter === 'All'
-      ? roleSubmissions
-      : roleSubmissions.filter((submission) => submission.status === filter)
-  }, [filter, roleSubmissions])
+    return roleSubmissions.filter((submission) =>
+      (filter === 'All' || submission.status === filter)
+      && (kindFilter === 'All' || submission.kind === kindFilter),
+    )
+  }, [filter, kindFilter, roleSubmissions])
 
   const filters: Filter[] = isAdmin ? ['Pending', 'Approved', 'Needs changes', 'Denied', 'All'] : ['All', 'Pending', 'Approved', 'Needs changes', 'Denied']
 
@@ -1556,6 +1671,18 @@ export function Workspace({
                   {item === 'Pending' && <span>{pendingCount}</span>}
                 </button>
               ))}
+            </div>
+            <div className="submission-type-filter">
+              <span className="submission-type-filter__label">Submission type</span>
+              <div className="filter-row" role="group" aria-label="Filter by submission type">
+                {(['All', 'Organization', 'Event'] as SubmissionKindFilter[]).map((item) => {
+                  const count = item === 'All' ? roleSubmissions.length : roleSubmissions.filter((submission) => submission.kind === item).length
+                  const label = item === 'All' ? 'All types' : item === 'Organization' ? 'Organizations' : 'Events'
+                  return <button key={item} className={`filter-chip${kindFilter === item ? ' filter-chip--active' : ''}`} type="button" onClick={() => setKindFilter(item)}>
+                    {label}<span>{count}</span>
+                  </button>
+                })}
+              </div>
             </div>
             <div className="submission-list">
               {visibleSubmissions.length ? visibleSubmissions.map((submission) => (

@@ -493,6 +493,24 @@
   font-size: 8px;
 }
 
+.submission-type-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 4px 0 12px;
+}
+
+.submission-type-filter__label {
+  color: #52677e;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.submission-type-filter .filter-row {
+  margin: 0;
+}
+
 .submission-list {
   display: grid;
   gap: 10px;
@@ -1590,6 +1608,67 @@
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.registration-questions-fieldset {
+  margin: 16px 0 20px;
+}
+
+.registration-question-card {
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid #d8e3ef;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.registration-question-card__top,
+.registration-question-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.registration-question-card__top {
+  margin-bottom: 10px;
+  color: #0b3a6e;
+}
+
+.registration-question-card__settings {
+  align-items: end;
+  margin-top: 8px;
+}
+
+.registration-question-required {
+  min-height: 42px;
+}
+
+.registration-question-options {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.registration-question-option input {
+  flex: 1;
+}
+
+.registration-question-add {
+  margin-top: 8px;
+}
+
+.registration-question-review-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.registration-question-review-list li span {
+  display: block;
+  color: #71849a;
+  margin-top: 2px;
 }
 
 @media (max-width: 560px) {

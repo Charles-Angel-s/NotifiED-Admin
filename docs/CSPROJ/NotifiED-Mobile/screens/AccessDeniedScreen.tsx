@@ -1,13 +1,14 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radius, shadow, spacing } from '../theme';
 
 export default function AccessDeniedScreen({ navigation, route }: any) {
   const email = route?.params?.email ?? 'This account';
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <StatusBar style="dark" />
       <View style={styles.card}>
         <Text style={styles.emoji}>🚫</Text>
@@ -20,7 +21,7 @@ export default function AccessDeniedScreen({ navigation, route }: any) {
           <Text style={styles.buttonText}>Try a different account</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 

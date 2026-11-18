@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigation } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Linking,
   Modal,
@@ -49,11 +52,23 @@ type Officer = {
   position: string;
 };
 
+type HostedEvent = {
+  id: string;
+  title: string;
+  description: string | null;
+  start_datetime: string;
+  end_datetime: string;
+  poster_url: string | null;
+  venue: { name: string } | { name: string }[] | null;
+  organizers: { organization_id: string; organization_role: string | null }[];
+};
+
 type DirectoryData = {
   organizations: Organization[];
   contacts: Contact[];
   socialLinks: SocialLink[];
   officers: Officer[];
+  hostedEvents: HostedEvent[];
 };
 
 function one<T>(value: T | T[] | null): T | null {
@@ -75,7 +90,8 @@ function openLink(url: string) {
 }
 
 export default function OrganizationScreen() {
-  const [directory, setDirectory] = useState<DirectoryData>({ organizations: [], contacts: [], socialLinks: [], officers: [] });
+  const navigation = useNavigation<any>();
+  const [directory, setDirectory] = useState<DirectoryData>({ organizations: [], contacts: [], socialLinks: [], officers: [], hostedEvents: [] });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -105,30 +121,37 @@ export default function OrganizationScreen() {
     const rows = (organizations ?? []) as unknown as Organization[];
     const organizationIds = rows.map((organization) => organization.id);
     if (organizationIds.length === 0) {
-      setDirectory({ organizations: [], contacts: [], socialLinks: [], officers: [] });
+      setDirectory({ organizations: [], contacts: [], socialLinks: [], officers: [], hostedEvents: [] });
       setLoading(false);
       setRefreshing(false);
       return;
     }
 
-    const [contactsResult, socialResult, officersResult] = await Promise.all([
+    const [contactsResult, socialResult, officersResult, eventsResult] = await Promise.all([
       supabase.from('organization_contacts').select('id,organization_id,name,email,sort_order').in('organization_id', organizationIds).order('sort_order'),
       supabase.from('organization_social_links').select('id,organization_id,platform,url,sort_order').in('organization_id', organizationIds).order('sort_order'),
       supabase.from('organization_officer_directory').select('id,organization_id,display_name,position').in('organization_id', organizationIds),
+      supabase.from('events')
+        .select('id,title,description,start_datetime,end_datetime,poster_url,venue:venues(name),organizers:event_organizers(organization_id,organization_role)')
+        .eq('status', 'active')
+        .gte('end_datetime', new Date().toISOString())
+        .order('start_datetime'),
     ]);
 
     const detailError = contactsResult.error ?? socialResult.error ?? officersResult.error;
     if (detailError) {
       setError('Organizations loaded, but some directory details could not be read. Please refresh or try again later.');
-      setDirectory({ organizations: rows, contacts: [], socialLinks: [], officers: [] });
+      setDirectory({ organizations: rows, contacts: [], socialLinks: [], officers: [], hostedEvents: [] });
     } else {
       setDirectory({
         organizations: rows,
         contacts: (contactsResult.data ?? []) as Contact[],
         socialLinks: (socialResult.data ?? []) as SocialLink[],
         officers: (officersResult.data ?? []) as Officer[],
+        hostedEvents: eventsResult.error ? [] : (eventsResult.data ?? []) as unknown as HostedEvent[],
       });
     }
+    if (eventsResult.error) setError('Organizations loaded, but hosted events could not be read. Pull to refresh and try again.');
     setLoading(false);
     setRefreshing(false);
   }, []);
@@ -139,27 +162,51 @@ export default function OrganizationScreen() {
 
   const categories = useMemo(() => ['All', ...new Set(directory.organizations.map(organizationCategory))], [directory.organizations]);
   const schools = useMemo(() => ['All', ...new Set(directory.organizations.map((org) => one(org.school)?.code).filter((code): code is string => Boolean(code)))], [directory.organizations]);
-  const filteredOrganizations = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return directory.organizations.filter((organization) => {
-      if (categoryFilter !== 'All' && organizationCategory(organization) !== categoryFilter) return false;
-      if (schoolFilter !== 'All' && one(organization.school)?.code !== schoolFilter) return false;
-      if (!query) return true;
-      return [organization.name, organization.description, organization.goals, organizationCategory(organization), organizationSchool(organization)]
-        .some((value) => value?.toLowerCase().includes(query));
-    });
+  const filterResult = useMemo(() => {
+    try {
+      const query = search.trim().toLowerCase();
+      const organizations = directory.organizations.filter((organization) => {
+        if (categoryFilter !== 'All' && organizationCategory(organization) !== categoryFilter) return false;
+        if (schoolFilter !== 'All' && one(organization.school)?.code !== schoolFilter) return false;
+        if (!query) return true;
+        return [organization.name, organization.description, organization.goals, organizationCategory(organization), organizationSchool(organization)]
+          .some((value) => value?.toLowerCase().includes(query));
+      });
+      return { organizations, warning: '' };
+    } catch {
+      return { organizations: directory.organizations, warning: 'Could not apply the filters. Showing the full organization directory.' };
+    }
   }, [directory.organizations, search, categoryFilter, schoolFilter]);
+  const filteredOrganizations = filterResult.organizations;
 
   const selectedContacts = selectedOrganization ? directory.contacts.filter((contact) => contact.organization_id === selectedOrganization.id) : [];
   const selectedSocialLinks = selectedOrganization ? directory.socialLinks.filter((link) => link.organization_id === selectedOrganization.id) : [];
   const selectedOfficers = selectedOrganization ? directory.officers.filter((officer) => officer.organization_id === selectedOrganization.id) : [];
+  const selectedHostedEvents = selectedOrganization
+    ? directory.hostedEvents.filter((event) => event.organizers?.some((organizer) => organizer.organization_id === selectedOrganization.id && (!organizer.organization_role || organizer.organization_role === 'host')))
+    : [];
+
+  const openOrganization = async (organization: Organization) => {
+    const { data, error: lookupError } = await supabase.from('organizations').select('id').eq('id', organization.id).eq('status', 'active').maybeSingle();
+    if (lookupError) {
+      Alert.alert('Could not open organization', 'Check your connection and try again.');
+      return;
+    }
+    if (!data) {
+      setSelectedOrganization(null);
+      Alert.alert('Organization unavailable', 'This organization is no longer available.');
+      void loadDirectory(true);
+      return;
+    }
+    setSelectedOrganization(organization);
+  };
 
   if (loading) {
-    return <View style={styles.centered}><ActivityIndicator size="large" color={colors.primary} /><Text style={styles.loadingText}>Loading organizations…</Text></View>;
+    return <SafeAreaView style={styles.centered} edges={['top']}><ActivityIndicator size="large" color={colors.primary} /><Text style={styles.loadingText}>Loading organizations…</Text></SafeAreaView>;
   }
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={styles.screen} edges={['top']}>
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void loadDirectory(true)} tintColor={colors.primary} />}
@@ -191,12 +238,13 @@ export default function OrganizationScreen() {
         </>}
 
         {error ? <View style={styles.errorBox}><Text style={styles.errorText}>{error}</Text><TouchableOpacity onPress={() => void loadDirectory()}><Text style={styles.retryText}>Try again</Text></TouchableOpacity></View> : null}
+        {filterResult.warning ? <View style={styles.filterWarning}><Text style={styles.filterWarningText}>{filterResult.warning}</Text></View> : null}
 
         <Text style={styles.resultCount}>{filteredOrganizations.length} organization{filteredOrganizations.length === 1 ? '' : 's'}</Text>
         {filteredOrganizations.length === 0 ? (
           <View style={styles.emptyCard}><Text style={styles.emptyTitle}>{directory.organizations.length ? 'No matches found' : 'No organizations yet'}</Text><Text style={styles.emptyText}>{directory.organizations.length ? 'Try a different search or filter.' : 'Approved organizations will appear here.'}</Text></View>
         ) : filteredOrganizations.map((organization) => (
-          <TouchableOpacity key={organization.id} style={styles.organizationCard} onPress={() => setSelectedOrganization(organization)} activeOpacity={0.82}>
+          <TouchableOpacity key={organization.id} style={styles.organizationCard} onPress={() => void openOrganization(organization)} activeOpacity={0.82}>
             <View style={styles.cardTop}>
               {organization.logo_url ? <Image source={{ uri: organization.logo_url }} style={styles.logo} /> : <View style={styles.logoPlaceholder}><Text style={styles.logoInitial}>{organization.name.slice(0, 1).toUpperCase()}</Text></View>}
               <View style={styles.cardTitleGroup}>
@@ -226,6 +274,12 @@ export default function OrganizationScreen() {
             <DetailSection title="About">{selectedOrganization.description || 'No description provided.'}</DetailSection>
             <DetailSection title="Goals">{selectedOrganization.goals || 'No goals listed.'}</DetailSection>
 
+            <Text style={styles.sectionTitle}>AI highlight</Text>
+            <Text style={styles.muted}>AI highlights are optional and are not available right now.</Text>
+            <TouchableOpacity style={styles.aiButton} onPress={() => Alert.alert('AI highlight unavailable', 'The AI highlight service is not configured yet. You can still browse the organization profile.') }>
+              <Text style={styles.aiButtonText}>Try AI highlight</Text>
+            </TouchableOpacity>
+
             <Text style={styles.sectionTitle}>Contacts</Text>
             {selectedContacts.length ? selectedContacts.map((contact) => <View key={contact.id} style={styles.detailRow}>
               {contact.name ? <Text style={styles.detailRowTitle}>{contact.name}</Text> : null}
@@ -239,10 +293,29 @@ export default function OrganizationScreen() {
 
             <Text style={styles.sectionTitle}>Officers</Text>
             {selectedOfficers.length ? selectedOfficers.map((officer) => <View key={officer.id} style={styles.officerRow}><Text style={styles.detailRowTitle}>{officer.display_name}</Text><Text style={styles.muted}>{officer.position}</Text></View>) : <Text style={styles.muted}>No officers listed.</Text>}
+
+            <Text style={styles.sectionTitle}>Hosted events</Text>
+            {selectedHostedEvents.length ? selectedHostedEvents.map((event) => (
+              <TouchableOpacity
+                key={event.id}
+                style={styles.eventCard}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${event.title} in Events`}
+                onPress={() => {
+                  setSelectedOrganization(null);
+                  navigation.navigate('Events', { eventId: event.id });
+                }}
+              >
+                <Text style={styles.eventTitle}>{event.title}</Text>
+                <Text style={styles.muted}>{formatEventDate(event.start_datetime)}</Text>
+                <Text style={styles.muted}>{one(event.venue)?.name ?? 'Venue to be announced'}</Text>
+              </TouchableOpacity>
+            )) : <Text style={styles.muted}>No upcoming events hosted by this organization.</Text>}
           </ScrollView>
         </View>}
       </Modal>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -252,6 +325,10 @@ function FilterChip({ label, selected, onPress }: { label: string; selected: boo
 
 function DetailSection({ title, children }: { title: string; children: string }) {
   return <View style={styles.textSection}><Text style={styles.sectionTitle}>{title}</Text><Text style={styles.bodyText}>{children}</Text></View>;
+}
+
+function formatEventDate(value: string) {
+  return new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 const styles = StyleSheet.create({
@@ -288,6 +365,8 @@ const styles = StyleSheet.create({
   emptyText: { color: colors.textMuted, fontSize: 13, marginTop: spacing.xs, textAlign: 'center' },
   errorBox: { backgroundColor: '#FDEDEC', borderColor: '#F5C6C2', borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginBottom: spacing.md },
   errorText: { color: colors.danger, fontSize: 13 },
+  filterWarning: { backgroundColor: '#FFF7E2', borderColor: '#F1D58A', borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginBottom: spacing.md },
+  filterWarningText: { color: '#805D12', fontSize: 13 },
   retryText: { color: colors.primary, fontSize: 13, fontWeight: '700', marginTop: spacing.sm },
   modalScreen: { flex: 1, backgroundColor: colors.background },
   modalHeader: { minHeight: 56, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomColor: colors.border, borderBottomWidth: 1, backgroundColor: colors.surface },
@@ -305,4 +384,8 @@ const styles = StyleSheet.create({
   linkText: { color: colors.primary, fontSize: 13, marginTop: 3 },
   muted: { color: colors.textMuted, fontSize: 13, paddingVertical: spacing.xs },
   officerRow: { paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
+  eventCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginTop: spacing.sm },
+  eventTitle: { color: colors.text, fontSize: 15, fontWeight: '800', marginBottom: spacing.xs },
+  aiButton: { alignSelf: 'flex-start', marginTop: spacing.sm, borderColor: colors.border, borderWidth: 1, borderRadius: radius.pill, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
+  aiButtonText: { color: colors.primary, fontWeight: '700', fontSize: 13 },
 });

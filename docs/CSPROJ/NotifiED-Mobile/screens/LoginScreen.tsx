@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
 import { saveGraphToken, studentProfileExists } from '../utils/auth';
@@ -106,7 +107,7 @@ export default function LoginScreen({ navigation }: any) {
   }, [response]);
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <StatusBar style="light" />
 
       <View style={styles.hero}>
@@ -137,7 +138,7 @@ export default function LoginScreen({ navigation }: any) {
 
         <Text style={styles.terms}>By continuing, you agree to our Terms and Privacy Policy.</Text>
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -145,7 +146,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   hero: {
     backgroundColor: colors.primary,
-    paddingTop: 96,
+    paddingTop: spacing.xl,
     paddingBottom: 72,
     paddingHorizontal: spacing.xl,
     borderBottomLeftRadius: 28,
