@@ -1,0 +1,182 @@
+import React, { useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as WebBrowser from 'expo-web-browser';
+import * as AuthSession from 'expo-auth-session';
+import { saveGraphToken, studentProfileExists } from '../utils/auth';
+import { supabase } from '../utils/supabase';
+import { colors, radius, shadow, spacing } from '../theme';
+import { CLIENT_ID, discovery, SCOPES } from '../utils/msConfig';
+
+WebBrowser.maybeCompleteAuthSession();
+
+// TEMP for the demo: only the personal test accounts (notified.test.apc) are allowed.
+// Real APC accounts need school admin approval for calendar access. Restore the
+// '@student.apc.edu.ph' check once that is granted.
+function isAuthorizedStudent(email: string): boolean {
+  return email.toLowerCase().startsWith('notified.test.apc');
+}
+
+export default function LoginScreen({ navigation }: any) {
+  const redirectUri = AuthSession.makeRedirectUri();
+  const IS_TESTING = true;
+  const [busy, setBusy] = useState(false);
+
+  const [request, response, promptAsync] = AuthSession.useAuthRequest(
+    {
+      clientId: CLIENT_ID,
+      scopes: SCOPES,
+      redirectUri,
+      responseType: AuthSession.ResponseType.Code,
+      usePKCE: true,
+      extraParams: IS_TESTING ? { prompt: 'select_account' } : {},
+    },
+    discovery
+  );
+
+  useEffect(() => {
+    const handleLogin = async () => {
+      if (response?.type === 'error') {
+        Alert.alert('Login failed', response.error?.message ?? 'Unknown error');
+        return;
+      }
+      if (response?.type !== 'success' || !request) return;
+
+      setBusy(true);
+      try {
+        // 1. Microsoft: exchange the code for tokens
+        const tokenResult = await AuthSession.exchangeCodeAsync(
+          {
+            clientId: CLIENT_ID,
+            code: response.params.code,
+            redirectUri,
+            extraParams: { code_verifier: request.codeVerifier ?? '' },
+          },
+          discovery
+        );
+
+        // 2. Who is this? (and is it an APC student account?)
+        const res = await fetch('https://graph.microsoft.com/v1.0/me', {
+          headers: { Authorization: `Bearer ${tokenResult.accessToken}` },
+        });
+        const profile = await res.json();
+        const email: string = profile.mail ?? profile.userPrincipalName ?? '';
+
+        if (!isAuthorizedStudent(email)) {
+          // Checked before touching Supabase, so no auth user is created for outsiders.
+          navigation.navigate('AccessDenied', { email });
+          return;
+        }
+
+        if (!tokenResult.idToken) {
+          throw new Error('Microsoft did not return an ID token.');
+        }
+
+        // 3. Supabase: sign in with the Microsoft ID token so database rules know who this is
+        const { data, error } = await supabase.auth.signInWithIdToken({
+          provider: 'azure',
+          token: tokenResult.idToken,
+          access_token: tokenResult.accessToken,
+        });
+        if (error || !data.user) {
+          throw error ?? new Error('Supabase sign-in returned no user.');
+        }
+
+        // 4. Keep the Graph token for the calendar feature
+        await saveGraphToken({
+          accessToken: tokenResult.accessToken,
+          refreshToken: tokenResult.refreshToken,
+          expiresAt: Date.now() + (tokenResult.expiresIn ?? 3600) * 1000,
+        });
+
+        // 5. First time here? Send them to profile setup.
+        const hasProfile = await studentProfileExists(data.user.id);
+        navigation.reset({
+          index: 0,
+          routes: [{ name: hasProfile ? 'Dashboard' : 'ProfileSetup', params: { email } }],
+        });
+      } catch (err: any) {
+        console.error(err);
+        Alert.alert('Error', err?.message ?? 'Could not verify account. Please try again.');
+      } finally {
+        setBusy(false);
+      }
+    };
+    handleLogin();
+  }, [response]);
+
+  return (
+    <SafeAreaView style={styles.container} edges={['top']}>
+      <StatusBar style="light" />
+
+      <View style={styles.hero}>
+        <Text style={styles.brand}>
+          Notifi<Text style={styles.brandAccent}>ED</Text>
+        </Text>
+        <Text style={styles.tagline}>Campus events and organizations, all in one place.</Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.heading}>Log in or sign up</Text>
+        <Text style={styles.subheading}>Use your APC student account to continue.</Text>
+
+        <TouchableOpacity
+          style={[styles.msButton, (busy || !request) && styles.msButtonDisabled]}
+          disabled={!request || busy}
+          onPress={() => promptAsync()}
+        >
+          {busy ? (
+            <ActivityIndicator color={colors.onAccent} />
+          ) : (
+            <>
+              <Text style={styles.msIcon}>⊞</Text>
+              <Text style={styles.msButtonText}>Continue with Microsoft</Text>
+            </>
+          )}
+        </TouchableOpacity>
+
+        <Text style={styles.terms}>By continuing, you agree to our Terms and Privacy Policy.</Text>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.background },
+  hero: {
+    backgroundColor: colors.primary,
+    paddingTop: spacing.xl,
+    paddingBottom: 72,
+    paddingHorizontal: spacing.xl,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+  },
+  brand: { color: colors.onPrimary, fontSize: 34, fontWeight: '800' },
+  brandAccent: { color: colors.accent },
+  tagline: { color: '#C9D6E8', fontSize: 14, marginTop: spacing.sm, lineHeight: 20 },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginHorizontal: spacing.xl,
+    marginTop: -40,
+    padding: spacing.xl,
+    ...shadow.card,
+  },
+  heading: { color: colors.text, fontSize: 22, fontWeight: '700', marginBottom: spacing.xs },
+  subheading: { color: colors.textMuted, fontSize: 14, marginBottom: spacing.xl },
+  msButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accent,
+    borderRadius: radius.button,
+    paddingVertical: 15,
+  },
+  msButtonDisabled: { opacity: 0.6 },
+  msIcon: { color: colors.onAccent, fontSize: 18, marginRight: 10 },
+  msButtonText: { color: colors.onAccent, fontSize: 15, fontWeight: '700' },
+  terms: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: spacing.xl },
+});
