@@ -4,6 +4,8 @@ import {
   View,
   Text,
   Image,
+  Linking,
+  Alert,
   TouchableOpacity,
   ScrollView,
   StyleSheet,
@@ -13,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchMonthEvents } from '../utils/graph';
 import { signOutEverywhere } from '../utils/auth';
 import { supabase } from '../utils/supabase';
+import { readPersistentCache, writePersistentCache } from '../utils/persistentCache';
 import { colors, radius, shadow, spacing } from '../theme';
 import {
   CalEvent,
@@ -145,6 +148,20 @@ export default function CalendarScreen() {
   const latestRequest = useRef(0);
   const { year, month } = cursor;
 
+  const openStudentEmail = async () => {
+    try {
+      // Try Outlook's app URL scheme first. Fall back to Outlook on the web when
+      // Outlook isn't installed or the device can't open the scheme.
+      await Linking.openURL('ms-outlook://');
+    } catch {
+      try {
+        await Linking.openURL('https://outlook.office.com/mail/');
+      } catch {
+        Alert.alert('Unable to open email', 'Please open Outlook or your email app directly.');
+      }
+    }
+  };
+
   const load = useCallback(async () => {
     // If the student flips months quickly, only the latest request may update the screen.
     const requestId = ++latestRequest.current;
@@ -153,6 +170,7 @@ export default function CalendarScreen() {
     try {
       const start = new Date(year, month, 1).toISOString();
       const end = new Date(year, month + 1, 1).toISOString();
+      const monthCacheKey = `calendar.campus.${year}-${String(month + 1).padStart(2, '0')}`;
       const campusFields = 'id,title,start_datetime,end_datetime,poster_url,venue:venues(name),venue_details,status';
       const [scheduleResult, campusResult, upcomingResult] = await Promise.allSettled([
         USE_MOCK ? Promise.resolve(mockEvents(year, month)) : fetchMonthEvents(year, month),
@@ -179,17 +197,26 @@ export default function CalendarScreen() {
       if (campusResult.status === 'fulfilled') {
         const { data, error: campusError } = campusResult.value;
         if (campusError) {
-          setCampusEvents([]);
-          loadError ??= { message: 'Campus events could not be loaded. You can still view your Outlook schedule.' };
-        } else setCampusEvents(mapCampusEventRows(data));
+          const cached = await readPersistentCache<CalendarItem[]>(monthCacheKey);
+          setCampusEvents(cached?.data ?? []);
+          loadError ??= { message: cached ? 'Showing saved campus events; connect to refresh them.' : 'Campus events could not be loaded. You can still view your Outlook schedule.' };
+        } else {
+          const monthEvents = mapCampusEventRows(data);
+          setCampusEvents(monthEvents);
+          await writePersistentCache(monthCacheKey, monthEvents);
+        }
       } else {
-        setCampusEvents([]);
-        loadError ??= { message: campusResult.reason?.message ?? 'Campus events could not be loaded.' };
+        const cached = await readPersistentCache<CalendarItem[]>(monthCacheKey);
+        setCampusEvents(cached?.data ?? []);
+        loadError ??= { message: cached ? 'Showing saved campus events; connect to refresh them.' : campusResult.reason?.message ?? 'Campus events could not be loaded.' };
       }
       if (upcomingResult.status === 'fulfilled' && !upcomingResult.value.error) {
-        setUpcomingCampusEvents(mapCampusEventRows(upcomingResult.value.data));
+        const upcomingEvents = mapCampusEventRows(upcomingResult.value.data);
+        setUpcomingCampusEvents(upcomingEvents);
+        await writePersistentCache('calendar.campus.upcoming', upcomingEvents);
       } else {
-        setUpcomingCampusEvents([]);
+        const cached = await readPersistentCache<CalendarItem[]>('calendar.campus.upcoming');
+        setUpcomingCampusEvents(cached?.data ?? []);
         console.warn('Upcoming campus events could not be loaded:', upcomingResult.status === 'rejected' ? upcomingResult.reason?.message : upcomingResult.value.error?.message);
       }
       setError(loadError);
@@ -263,6 +290,9 @@ export default function CalendarScreen() {
             <View><Text style={styles.brandName}>NotifiED</Text><Text style={styles.brandSubtitle}>Calendar</Text></View>
           </View>
           <View style={styles.brandActions}>
+            <TouchableOpacity style={styles.emailButton} onPress={() => void openStudentEmail()} accessibilityRole="button" accessibilityLabel="Open student email">
+              <Text style={styles.emailGlyph}>✉</Text>
+            </TouchableOpacity>
             <View style={styles.notificationButton}>
               <Text style={styles.notificationGlyph}>🔔</Text>
               <View style={styles.notificationBadge}><Text style={styles.notificationBadgeText}>3</Text></View>
@@ -348,17 +378,23 @@ export default function CalendarScreen() {
 
         {mode === 'week' && <View style={styles.dayColumns}>
           <View style={styles.timelineColumn}>
-            {Array.from({ length: 24 }, (_, hour) => {
-              const hourEvents = activeEvents.filter((event) => Number(event.startTime.slice(0, 2)) === hour);
-              return <View key={hour} style={styles.hourRow}>
+            <View style={styles.timelineGrid}>
+              {Array.from({ length: 24 }, (_, hour) => <View key={hour} style={styles.hourRow}>
                 <Text style={styles.hourLabel}>{hour === 0 ? '12 AM' : hour < 12 ? `${hour} AM` : hour === 12 ? '12 PM' : `${hour - 12} PM`}</Text>
-                <View style={styles.hourContent}>{hourEvents.map((event) => <TouchableOpacity key={event.id} onPress={() => event.eventId && navigation.navigate('Events', { eventId: event.eventId })} style={[styles.timelineEvent, event.source === 'campus' ? styles.timelineCampus : styles.timelineSchedule]}>
-                  <Text style={[styles.timelineTime, event.source === 'campus' && styles.timelineCampusText]}>{formatTime(event.startTime)} – {formatTime(event.endTime)}</Text>
+                <View style={styles.hourContent} />
+              </View>)}
+              {activeEvents.map((event) => {
+                const startMinutes = event.isAllDay || event.startDate < activeKey ? 0 : Number(event.startTime.slice(0, 2)) * 60 + Number(event.startTime.slice(3, 5));
+                const endMinutes = event.isAllDay || event.endDate > activeKey ? 24 * 60 : Number(event.endTime.slice(0, 2)) * 60 + Number(event.endTime.slice(3, 5));
+                const durationMinutes = Math.max(0, endMinutes - startMinutes);
+                const eventHeight = Math.max(28, durationMinutes / 60 * 55);
+                return <TouchableOpacity key={event.id} onPress={() => event.eventId && navigation.navigate('Events', { eventId: event.eventId })} style={[styles.timelineEvent, { top: startMinutes / 60 * 55, height: eventHeight }, event.source === 'campus' ? styles.timelineCampus : styles.timelineSchedule]}>
+                  <Text style={styles.timelineTime}>{formatTime(event.startTime)} - {formatTime(event.endTime)}</Text>
                   <Text numberOfLines={2} style={[styles.timelineTitle, event.source === 'campus' && styles.timelineCampusText]}>{event.subject}</Text>
                   {!!event.location && <Text numberOfLines={1} style={[styles.timelineVenue, event.source === 'campus' && styles.timelineCampusText]}>{event.location}</Text>}
-                </TouchableOpacity>)}</View>
-              </View>;
-            })}
+                </TouchableOpacity>;
+              })}
+            </View>
           </View>
           <View style={styles.dayDivider} />
           <View style={styles.upcomingColumn}>
@@ -441,6 +477,8 @@ const styles = StyleSheet.create({
   brandName: { color: colors.primary, fontSize: 18, lineHeight: 20, fontWeight: '900' },
   brandSubtitle: { color: colors.textMuted, fontSize: 9, lineHeight: 11, fontWeight: '600' },
   brandActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  emailButton: { width: 34, height: 36, alignItems: 'center', justifyContent: 'center' },
+  emailGlyph: { color: colors.primary, fontSize: 22, fontWeight: '700' },
   notificationButton: { width: 34, height: 36, alignItems: 'center', justifyContent: 'center', position: 'relative' },
   notificationGlyph: { fontSize: 21 },
   notificationBadge: { position: 'absolute', top: 0, right: 0, minWidth: 15, height: 15, borderRadius: 8, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.surface },
@@ -592,10 +630,11 @@ const styles = StyleSheet.create({
   timelineColumn: { width: '56%' },
   dayDivider: { width: 1, backgroundColor: colors.primary, alignSelf: 'stretch', marginHorizontal: spacing.xs },
   upcomingColumn: { flex: 1, minWidth: 0 },
-  hourRow: { minHeight: 55, flexDirection: 'row', borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth },
+  timelineGrid: { height: 24 * 55, position: 'relative' },
+  hourRow: { height: 55, flexDirection: 'row', borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth },
   hourLabel: { width: 42, color: colors.textMuted, fontSize: 9, paddingTop: 4 },
-  hourContent: { flex: 1, borderLeftColor: colors.primary, borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: 4, paddingVertical: 3 },
-  timelineEvent: { borderRadius: 6, padding: 5, marginBottom: 3, borderWidth: 1, borderColor: colors.border },
+  hourContent: { flex: 1, borderLeftColor: colors.primary, borderLeftWidth: StyleSheet.hairlineWidth },
+  timelineEvent: { position: 'absolute', left: 46, right: 2, borderRadius: 6, padding: 5, borderWidth: 1, borderColor: colors.border, zIndex: 2, overflow: 'hidden' },
   timelineCampus: { backgroundColor: colors.primary, borderColor: colors.primary },
   timelineCampusText: { color: colors.onPrimary },
   timelineSchedule: { backgroundColor: '#FFF4CC', borderColor: colors.accent },

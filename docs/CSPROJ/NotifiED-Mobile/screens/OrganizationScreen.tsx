@@ -17,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import { supabase } from '../utils/supabase';
+import { readPersistentCache, writePersistentCache } from '../utils/persistentCache';
 import { colors, radius, shadow, spacing } from '../theme';
 
 type Organization = {
@@ -101,8 +102,13 @@ export default function OrganizationScreen() {
   const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(null);
 
   const loadDirectory = useCallback(async (refresh = false) => {
+    const cached = await readPersistentCache<DirectoryData>('organizations.directory');
+    if (!refresh && cached) {
+      setDirectory(cached.data);
+      setLoading(false);
+    }
     if (refresh) setRefreshing(true);
-    else setLoading(true);
+    else if (!cached) setLoading(true);
     setError('');
 
     const { data: organizations, error: organizationsError } = await supabase
@@ -112,7 +118,12 @@ export default function OrganizationScreen() {
       .order('name');
 
     if (organizationsError) {
-      setError('Could not load the organization directory. Check your connection and try again.');
+      if (cached) {
+        setDirectory(cached.data);
+        setError('Showing saved directory information. Refresh when you have a connection to check for updates.');
+      } else {
+        setError('Could not load the organization directory. Check your connection and try again.');
+      }
       setLoading(false);
       setRefreshing(false);
       return;
@@ -121,7 +132,9 @@ export default function OrganizationScreen() {
     const rows = (organizations ?? []) as unknown as Organization[];
     const organizationIds = rows.map((organization) => organization.id);
     if (organizationIds.length === 0) {
-      setDirectory({ organizations: [], contacts: [], socialLinks: [], officers: [], hostedEvents: [] });
+      const emptyDirectory = { organizations: [], contacts: [], socialLinks: [], officers: [], hostedEvents: [] };
+      setDirectory(emptyDirectory);
+      await writePersistentCache('organizations.directory', emptyDirectory);
       setLoading(false);
       setRefreshing(false);
       return;
@@ -140,18 +153,25 @@ export default function OrganizationScreen() {
 
     const detailError = contactsResult.error ?? socialResult.error ?? officersResult.error;
     if (detailError) {
-      setError('Organizations loaded, but some directory details could not be read. Please refresh or try again later.');
-      setDirectory({ organizations: rows, contacts: [], socialLinks: [], officers: [], hostedEvents: [] });
+      if (cached) {
+        setDirectory(cached.data);
+        setError('Showing saved directory information because some details could not be refreshed.');
+      } else {
+        setError('Organizations loaded, but some directory details could not be read. Please refresh or try again later.');
+        setDirectory({ organizations: rows, contacts: [], socialLinks: [], officers: [], hostedEvents: [] });
+      }
     } else {
-      setDirectory({
+      const nextDirectory: DirectoryData = {
         organizations: rows,
         contacts: (contactsResult.data ?? []) as Contact[],
         socialLinks: (socialResult.data ?? []) as SocialLink[],
         officers: (officersResult.data ?? []) as Officer[],
-        hostedEvents: eventsResult.error ? [] : (eventsResult.data ?? []) as unknown as HostedEvent[],
-      });
+        hostedEvents: eventsResult.error ? cached?.data.hostedEvents ?? [] : (eventsResult.data ?? []) as unknown as HostedEvent[],
+      };
+      setDirectory(nextDirectory);
+      if (!eventsResult.error) await writePersistentCache('organizations.directory', nextDirectory);
     }
-    if (eventsResult.error) setError('Organizations loaded, but hosted events could not be read. Pull to refresh and try again.');
+    if (eventsResult.error) setError(cached ? 'Showing saved hosted-event information; pull to refresh when online.' : 'Organizations loaded, but hosted events could not be read. Pull to refresh and try again.');
     setLoading(false);
     setRefreshing(false);
   }, []);
@@ -189,7 +209,8 @@ export default function OrganizationScreen() {
   const openOrganization = async (organization: Organization) => {
     const { data, error: lookupError } = await supabase.from('organizations').select('id').eq('id', organization.id).eq('status', 'active').maybeSingle();
     if (lookupError) {
-      Alert.alert('Could not open organization', 'Check your connection and try again.');
+      setSelectedOrganization(organization);
+      Alert.alert('Showing saved information', 'The organization could not be checked for updates. Connect to the internet to verify that it is still active.');
       return;
     }
     if (!data) {

@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { getSession } from '../utils/auth';
 import { supabase } from '../utils/supabase';
+import { readPersistentCache, writePersistentCache } from '../utils/persistentCache';
 import { colors, radius, shadow, spacing } from '../theme';
 
 type Relation<T> = T | T[] | null;
@@ -116,6 +117,7 @@ export default function EventsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [cachedEventsOnly, setCachedEventsOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [selectedEvent, setSelectedEvent] = useState<EventRow | null>(null);
@@ -181,8 +183,12 @@ export default function EventsScreen() {
     ]);
 
     if (eventResult.error) {
-      setError('Could not load campus events. Check your connection and try again.');
-      setEvents([]);
+      const cached = await readPersistentCache<EventRow[]>('events.active');
+      setEvents(cached?.data ?? []);
+      setCachedEventsOnly(Boolean(cached));
+      setError(cached
+        ? 'Showing saved campus events. Event details may be out of date; connect to refresh registrations and saved-event status.'
+        : 'Could not load campus events. Check your connection and try again.');
       setStudent(null);
       setRegistrations({});
       setSavedEventIds([]);
@@ -229,13 +235,16 @@ export default function EventsScreen() {
     for (const row of countResult.data ?? []) {
       countsByEvent.set(String((row as any).event_id), Number((row as any).registered_count ?? 0));
     }
-    setEvents(eventRows.map((event) => ({
+    const hydratedEvents = eventRows.map((event) => ({
       ...event,
       organizers: event.organizers ?? [],
       eligible_programs: programsByEvent.get(event.id) ?? [],
       eligible_year_levels: yearsByEvent.get(event.id) ?? [],
       registered_count: countsByEvent.get(event.id) ?? 0,
-    })));
+    }));
+    setEvents(hydratedEvents);
+    setCachedEventsOnly(false);
+    await writePersistentCache('events.active', hydratedEvents.filter((event) => event.status === 'active'));
 
     if (studentResult.data) {
       const profile = studentResult.data as any;
@@ -327,7 +336,9 @@ export default function EventsScreen() {
     }).sort((left, right) => new Date(left.start_datetime).getTime() - new Date(right.start_datetime).getTime());
   }, [events, upcomingEvents, registrations, savedEventIds, section, search, categoryFilter]);
 
-  const selectedRegistrationError = selectedEvent ? eligibilityMessage(selectedEvent, student) : '';
+  const selectedRegistrationError = cachedEventsOnly
+    ? 'Connect to the internet to check eligibility and register for this event.'
+    : selectedEvent ? eligibilityMessage(selectedEvent, student) : '';
   const featuredEvents = section === 'all'
     ? followedEvents.filter((event) => filteredEvents.some((filtered) => filtered.id === event.id))
     : [];
@@ -525,7 +536,7 @@ export default function EventsScreen() {
                 <View style={styles.statusCheck}><Text style={styles.statusCheckText}>{registrations[selectedEvent.id] === 'registered' ? '✓' : '○'}</Text></View>
                 <View style={styles.statusCopy}>
                   <Text style={styles.statusLabel}>Registration status</Text>
-                  <Text style={[styles.statusValue, registrations[selectedEvent.id] === 'registered' && styles.statusRegistered]}>{registrations[selectedEvent.id] === 'registered' ? 'Registered' : selectedEvent.registration_required ? (selectedRegistrationError ? 'Closed' : 'Open') : 'Not required'}</Text>
+                  <Text style={[styles.statusValue, registrations[selectedEvent.id] === 'registered' && styles.statusRegistered]}>{registrations[selectedEvent.id] === 'registered' ? 'Registered' : selectedEvent.registration_required ? (cachedEventsOnly ? 'Unavailable offline' : selectedRegistrationError ? 'Closed' : 'Open') : 'Not required'}</Text>
                   <Text style={styles.statusHint}>{selectedEvent.registration_deadline ? `Closes ${formatDateTime(selectedEvent.registration_deadline)}` : selectedEvent.registration_required ? 'Register before the event starts' : 'You can attend without registering'}</Text>
                 </View>
                 {selectedEvent.capacity !== null ? <View style={styles.slotsCopy}><Text style={styles.statusLabel}>Slots available</Text><Text style={styles.slotsValue}>{Math.max(0, selectedEvent.capacity - selectedEvent.registered_count)} / {selectedEvent.capacity}</Text></View> : null}
