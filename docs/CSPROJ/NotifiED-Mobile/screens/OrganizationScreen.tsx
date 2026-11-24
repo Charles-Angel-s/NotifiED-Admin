@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
@@ -17,8 +17,10 @@ import {
   View,
 } from 'react-native';
 import { supabase } from '../utils/supabase';
+import { getSession } from '../utils/auth';
 import { readPersistentCache, writePersistentCache } from '../utils/persistentCache';
 import { colors, radius, shadow, spacing } from '../theme';
+import Icon from '../components/Icon';
 
 type Organization = {
   id: string;
@@ -92,6 +94,7 @@ function openLink(url: string) {
 
 export default function OrganizationScreen() {
   const navigation = useNavigation<any>();
+  const route = useRoute<any>();
   const [directory, setDirectory] = useState<DirectoryData>({ organizations: [], contacts: [], socialLinks: [], officers: [], hostedEvents: [] });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -99,7 +102,10 @@ export default function OrganizationScreen() {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [schoolFilter, setSchoolFilter] = useState('All');
+  const [followedOnly, setFollowedOnly] = useState(false);
   const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(null);
+  const [followedOrganizationIds, setFollowedOrganizationIds] = useState<string[]>([]);
+  const [savingFavoriteId, setSavingFavoriteId] = useState<string | null>(null);
 
   const loadDirectory = useCallback(async (refresh = false) => {
     const cached = await readPersistentCache<DirectoryData>('organizations.directory');
@@ -110,6 +116,16 @@ export default function OrganizationScreen() {
     if (refresh) setRefreshing(true);
     else if (!cached) setLoading(true);
     setError('');
+
+    const session = await getSession();
+    const followedResult = session?.userId
+      ? await supabase.from('student_followed_organizations').select('organization_id').eq('student_id', session.userId)
+      : { data: [], error: null };
+    if (!followedResult.error) {
+      setFollowedOrganizationIds((followedResult.data ?? []).map((row: any) => row.organization_id));
+    } else {
+      setError('Organizations are loading, but your followed organizations could not be retrieved.');
+    }
 
     const { data: organizations, error: organizationsError } = await supabase
       .from('organizations')
@@ -176,9 +192,43 @@ export default function OrganizationScreen() {
     setRefreshing(false);
   }, []);
 
+  const toggleFavorite = async (organization: Organization) => {
+    const session = await getSession();
+    if (!session?.userId) {
+      Alert.alert('Sign in required', 'Sign in to follow organizations and see their events in your featured list.');
+      return;
+    }
+    if (savingFavoriteId) return;
+    const isFollowing = followedOrganizationIds.includes(organization.id);
+    setSavingFavoriteId(organization.id);
+    const result = isFollowing
+      ? await supabase.from('student_followed_organizations').delete().eq('student_id', session.userId).eq('organization_id', organization.id)
+      : await supabase.from('student_followed_organizations').upsert(
+          { student_id: session.userId, organization_id: organization.id },
+          { onConflict: 'student_id,organization_id', ignoreDuplicates: true },
+        );
+    setSavingFavoriteId(null);
+    if (result.error) {
+      Alert.alert('Could not update favorites', 'Please try again. Your organization follow was not saved.');
+      return;
+    }
+    setFollowedOrganizationIds((current) => isFollowing
+      ? current.filter((id) => id !== organization.id)
+      : current.includes(organization.id) ? current : [...current, organization.id]);
+  };
+
   useEffect(() => {
     void loadDirectory();
   }, [loadDirectory]);
+
+  useEffect(() => {
+    const organizationId = route.params?.organizationId as string | undefined;
+    if (!organizationId || loading) return;
+    const organization = directory.organizations.find((item) => item.id === organizationId);
+    navigation.setParams({ organizationId: undefined });
+    if (organization) setSelectedOrganization(organization);
+    else Alert.alert('Organization unavailable', 'This organization is no longer in the directory.');
+  }, [directory.organizations, loading, navigation, route.params?.organizationId]);
 
   const categories = useMemo(() => ['All', ...new Set(directory.organizations.map(organizationCategory))], [directory.organizations]);
   const schools = useMemo(() => ['All', ...new Set(directory.organizations.map((org) => one(org.school)?.code).filter((code): code is string => Boolean(code)))], [directory.organizations]);
@@ -186,6 +236,7 @@ export default function OrganizationScreen() {
     try {
       const query = search.trim().toLowerCase();
       const organizations = directory.organizations.filter((organization) => {
+        if (followedOnly && !followedOrganizationIds.includes(organization.id)) return false;
         if (categoryFilter !== 'All' && organizationCategory(organization) !== categoryFilter) return false;
         if (schoolFilter !== 'All' && one(organization.school)?.code !== schoolFilter) return false;
         if (!query) return true;
@@ -196,7 +247,7 @@ export default function OrganizationScreen() {
     } catch {
       return { organizations: directory.organizations, warning: 'Could not apply the filters. Showing the full organization directory.' };
     }
-  }, [directory.organizations, search, categoryFilter, schoolFilter]);
+  }, [directory.organizations, search, categoryFilter, schoolFilter, followedOnly, followedOrganizationIds]);
   const filteredOrganizations = filterResult.organizations;
 
   const selectedContacts = selectedOrganization ? directory.contacts.filter((contact) => contact.organization_id === selectedOrganization.id) : [];
@@ -246,6 +297,12 @@ export default function OrganizationScreen() {
           returnKeyType="search"
         />
 
+        <Text style={styles.filterLabel}>Organizations</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+          <FilterChip label="All" selected={!followedOnly} onPress={() => setFollowedOnly(false)} />
+          <FilterChip label={`Followed${followedOrganizationIds.length ? ` (${followedOrganizationIds.length})` : ''}`} selected={followedOnly} onPress={() => setFollowedOnly(true)} />
+        </ScrollView>
+
         <Text style={styles.filterLabel}>Category</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           {categories.map((category) => <FilterChip key={category} label={category} selected={categoryFilter === category} onPress={() => setCategoryFilter(category)} />)}
@@ -263,21 +320,32 @@ export default function OrganizationScreen() {
 
         <Text style={styles.resultCount}>{filteredOrganizations.length} organization{filteredOrganizations.length === 1 ? '' : 's'}</Text>
         {filteredOrganizations.length === 0 ? (
-          <View style={styles.emptyCard}><Text style={styles.emptyTitle}>{directory.organizations.length ? 'No matches found' : 'No organizations yet'}</Text><Text style={styles.emptyText}>{directory.organizations.length ? 'Try a different search or filter.' : 'Approved organizations will appear here.'}</Text></View>
+          <View style={styles.emptyCard}><Text style={styles.emptyTitle}>{followedOnly && followedOrganizationIds.length === 0 ? 'No followed organizations yet' : directory.organizations.length ? 'No matches found' : 'No organizations yet'}</Text><Text style={styles.emptyText}>{followedOnly && followedOrganizationIds.length === 0 ? 'Tap the star on an organization to follow it.' : directory.organizations.length ? 'Try a different search or filter.' : 'Approved organizations will appear here.'}</Text></View>
         ) : filteredOrganizations.map((organization) => (
-          <TouchableOpacity key={organization.id} style={styles.organizationCard} onPress={() => void openOrganization(organization)} activeOpacity={0.82}>
+          <View key={organization.id} style={styles.organizationCard}>
             <View style={styles.cardTop}>
               {organization.logo_url ? <Image source={{ uri: organization.logo_url }} style={styles.logo} /> : <View style={styles.logoPlaceholder}><Text style={styles.logoInitial}>{organization.name.slice(0, 1).toUpperCase()}</Text></View>}
-              <View style={styles.cardTitleGroup}>
+              <TouchableOpacity style={styles.cardTitleGroup} onPress={() => void openOrganization(organization)} activeOpacity={0.75}>
                 <Text style={styles.orgName}>{organization.name}</Text>
                 <Text style={styles.orgSchool}>{organizationSchool(organization)}</Text>
-              </View>
-              <Text style={styles.chevron}>›</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.favoriteButton}
+                disabled={savingFavoriteId === organization.id}
+                onPress={() => void toggleFavorite(organization)}
+                accessibilityRole="button"
+                accessibilityLabel={followedOrganizationIds.includes(organization.id) ? `Unfollow ${organization.name}` : `Follow ${organization.name}`}
+              >
+                <Icon name="star" size={20} color={followedOrganizationIds.includes(organization.id) ? colors.warning : colors.textMuted} filled={followedOrganizationIds.includes(organization.id)} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => void openOrganization(organization)} accessibilityRole="button" accessibilityLabel={`View ${organization.name} details`}><Text style={styles.chevron}>›</Text></TouchableOpacity>
             </View>
-            <View style={styles.categoryTag}><Text style={styles.categoryText}>{organizationCategory(organization)}</Text></View>
-            {organization.description ? <Text style={styles.description} numberOfLines={3}>{organization.description}</Text> : null}
-            <Text style={styles.detailsLink}>View organization details</Text>
-          </TouchableOpacity>
+            <TouchableOpacity onPress={() => void openOrganization(organization)} activeOpacity={0.75}>
+              <View style={styles.categoryTag}><Text style={styles.categoryText}>{organizationCategory(organization)}</Text></View>
+              {organization.description ? <Text style={styles.description} numberOfLines={3}>{organization.description}</Text> : null}
+              <Text style={styles.detailsLink}>View organization details</Text>
+            </TouchableOpacity>
+          </View>
         ))}
       </ScrollView>
 
@@ -292,6 +360,17 @@ export default function OrganizationScreen() {
             <Text style={styles.eyebrow}>{organizationCategory(selectedOrganization)}</Text>
             <Text style={styles.detailTitle}>{selectedOrganization.name}</Text>
             <Text style={styles.detailSchool}>{organizationSchool(selectedOrganization)}</Text>
+            <TouchableOpacity
+              style={[styles.followButton, followedOrganizationIds.includes(selectedOrganization.id) && styles.followButtonActive]}
+              disabled={savingFavoriteId === selectedOrganization.id}
+              onPress={() => void toggleFavorite(selectedOrganization)}
+              accessibilityRole="button"
+            >
+              <Icon name="star" size={17} color={colors.primary} filled={followedOrganizationIds.includes(selectedOrganization.id)} />
+              <Text style={[styles.followButtonText, followedOrganizationIds.includes(selectedOrganization.id) && styles.followButtonTextActive]}>
+                {followedOrganizationIds.includes(selectedOrganization.id) ? 'Following organization' : 'Follow organization'}
+              </Text>
+            </TouchableOpacity>
             <DetailSection title="About">{selectedOrganization.description || 'No description provided.'}</DetailSection>
             <DetailSection title="Goals">{selectedOrganization.goals || 'No goals listed.'}</DetailSection>
 
@@ -354,12 +433,12 @@ function formatEventDate(value: string) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl },
+  content: { paddingHorizontal: 20, paddingTop: spacing.md, paddingBottom: spacing.xxl },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
   loadingText: { marginTop: spacing.md, color: colors.textMuted, fontSize: 14 },
   eyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, marginBottom: spacing.xs },
-  heading: { color: colors.text, fontSize: 28, fontWeight: '800' },
-  subtitle: { color: colors.textMuted, fontSize: 14, lineHeight: 20, marginTop: spacing.xs, marginBottom: spacing.lg },
+  heading: { color: colors.text, fontSize: 30, fontWeight: '800', letterSpacing: -0.5 },
+  subtitle: { color: colors.textMuted, fontSize: 15, lineHeight: 22, marginTop: spacing.xs, marginBottom: spacing.lg },
   search: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.button, paddingHorizontal: spacing.md, paddingVertical: 13, color: colors.text, marginBottom: spacing.md },
   filterLabel: { color: colors.text, fontSize: 12, fontWeight: '700', marginBottom: spacing.xs },
   chipRow: { paddingBottom: spacing.md, paddingRight: spacing.md },
@@ -367,27 +446,30 @@ const styles = StyleSheet.create({
   chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   chipText: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
   chipTextSelected: { color: colors.onPrimary },
-  resultCount: { color: colors.textMuted, fontSize: 12, marginBottom: spacing.sm },
-  organizationCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.card, padding: spacing.md, marginBottom: spacing.md, ...shadow.card },
+  resultCount: { color: colors.textMuted, fontSize: 13, marginBottom: spacing.sm },
+  organizationCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.card, padding: spacing.lg, marginBottom: spacing.md, ...shadow.card },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   logo: { width: 52, height: 52, borderRadius: 12, backgroundColor: colors.primaryTint },
   logoPlaceholder: { width: 52, height: 52, borderRadius: 12, backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center' },
   logoInitial: { color: colors.primary, fontSize: 22, fontWeight: '800' },
   cardTitleGroup: { flex: 1 },
-  orgName: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  favoriteButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
+  favoriteIcon: { color: colors.textMuted, fontSize: 24, lineHeight: 27 },
+  favoriteIconActive: { color: colors.warning },
+  orgName: { color: colors.text, fontSize: 17, fontWeight: '800' },
   orgSchool: { color: colors.textMuted, fontSize: 12, marginTop: 3 },
   chevron: { color: colors.textMuted, fontSize: 26, marginLeft: spacing.xs },
   categoryTag: { alignSelf: 'flex-start', backgroundColor: colors.primaryTint, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 5, marginTop: spacing.md },
   categoryText: { color: colors.primary, fontSize: 11, fontWeight: '700' },
-  description: { color: colors.textMuted, fontSize: 13, lineHeight: 19, marginTop: spacing.sm },
+  description: { color: colors.textMuted, fontSize: 14, lineHeight: 21, marginTop: spacing.sm },
   detailsLink: { color: colors.primary, fontSize: 12, fontWeight: '700', marginTop: spacing.md },
   emptyCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.card, padding: spacing.xl, alignItems: 'center' },
   emptyTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
   emptyText: { color: colors.textMuted, fontSize: 13, marginTop: spacing.xs, textAlign: 'center' },
-  errorBox: { backgroundColor: '#FDEDEC', borderColor: '#F5C6C2', borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginBottom: spacing.md },
+  errorBox: { backgroundColor: colors.dangerTint, borderColor: '#F2C9C5', borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginBottom: spacing.md },
   errorText: { color: colors.danger, fontSize: 13 },
-  filterWarning: { backgroundColor: '#FFF7E2', borderColor: '#F1D58A', borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginBottom: spacing.md },
-  filterWarningText: { color: '#805D12', fontSize: 13 },
+  filterWarning: { backgroundColor: colors.warningTint, borderColor: '#F1D58A', borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginBottom: spacing.md },
+  filterWarningText: { color: colors.warning, fontSize: 13 },
   retryText: { color: colors.primary, fontSize: 13, fontWeight: '700', marginTop: spacing.sm },
   modalScreen: { flex: 1, backgroundColor: colors.background },
   modalHeader: { minHeight: 56, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomColor: colors.border, borderBottomWidth: 1, backgroundColor: colors.surface },
@@ -397,15 +479,19 @@ const styles = StyleSheet.create({
   detailLogo: { width: 104, height: 104, alignSelf: 'center', marginBottom: spacing.lg, borderRadius: radius.card, backgroundColor: colors.surface },
   detailTitle: { color: colors.text, fontSize: 25, fontWeight: '800' },
   detailSchool: { color: colors.textMuted, fontSize: 13, marginTop: spacing.xs },
+  followButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, borderColor: colors.border, borderWidth: 1, borderRadius: radius.pill, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
+  followButtonActive: { backgroundColor: colors.primaryTint },
+  followButtonText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+  followButtonTextActive: { color: colors.primary },
   textSection: { marginTop: spacing.lg },
-  sectionTitle: { color: colors.text, fontSize: 15, fontWeight: '800', marginTop: spacing.lg, marginBottom: spacing.xs },
+  sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '800', marginTop: spacing.xl, marginBottom: spacing.xs },
   bodyText: { color: colors.textMuted, fontSize: 14, lineHeight: 21 },
   detailRow: { paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
   detailRowTitle: { color: colors.text, fontSize: 13, fontWeight: '700' },
   linkText: { color: colors.primary, fontSize: 13, marginTop: 3 },
   muted: { color: colors.textMuted, fontSize: 13, paddingVertical: spacing.xs },
   officerRow: { paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
-  eventCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginTop: spacing.sm },
+  eventCard: { backgroundColor: colors.primaryTint, borderColor: colors.primaryTint, borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginTop: spacing.sm },
   eventTitle: { color: colors.text, fontSize: 15, fontWeight: '800', marginBottom: spacing.xs },
   aiButton: { alignSelf: 'flex-start', marginTop: spacing.sm, borderColor: colors.border, borderWidth: 1, borderRadius: radius.pill, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
   aiButtonText: { color: colors.primary, fontWeight: '700', fontSize: 13 },

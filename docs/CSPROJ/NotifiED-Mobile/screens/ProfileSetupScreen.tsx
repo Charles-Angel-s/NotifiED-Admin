@@ -5,7 +5,6 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { signOutEverywhere } from '../utils/auth';
 import { supabase } from '../utils/supabase';
 import {
   fetchOrganizations, fetchSchoolsAndPrograms, yearLevelOptionsFor,
@@ -16,6 +15,7 @@ import OrgFollowPicker from '../components/OrgFollowPicker';
 import { TextField } from '../components/FormFields';
 import { FadeInUp, PressableScale } from '../components/motion';
 import { colors, radius, shadow, spacing } from '../theme';
+import Icon from '../components/Icon';
 
 const STEP_LABELS = ['Your Information', 'Preferences', 'Done'];
 
@@ -70,7 +70,7 @@ function StepDot({ index, step }: { index: number; step: number }) {
 
   return (
     <Animated.View style={[styles.dot, active && styles.dotActive, { transform: [{ scale }] }]}>
-      <Text style={[styles.dotText, active && styles.dotTextActive]}>{done ? '✓' : index}</Text>
+      {done ? <Icon name="check" size={14} color={colors.primary} /> : <Text style={[styles.dotText, active && styles.dotTextActive]}>{index}</Text>}
     </Animated.View>
   );
 }
@@ -130,18 +130,17 @@ function Sparkle({ left, delay }: { left: number; delay: number }) {
   }, [t, delay]);
 
   return (
-    <Animated.Text
+    <Animated.View
       style={{
         position: 'absolute',
         left,
         bottom: 20,
-        fontSize: 18,
         opacity: t.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 1, 0] }),
         transform: [{ translateY: t.interpolate({ inputRange: [0, 1], outputRange: [0, -70] }) }],
       }}
     >
-      ✨
-    </Animated.Text>
+      <Icon name="sparkle" size={18} color={colors.accent} />
+    </Animated.View>
   );
 }
 
@@ -158,7 +157,7 @@ function SuccessBadge() {
       <Sparkle left={120} delay={500} />
       <Sparkle left={210} delay={1000} />
       <Animated.View style={[styles.successCircle, { transform: [{ scale }] }]}>
-        <Text style={styles.successCheck}>✓</Text>
+        <Icon name="check" size={44} color={colors.onPrimary} />
       </Animated.View>
     </View>
   );
@@ -347,7 +346,7 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
 
           {catalogState === 'error' && (
             <View style={styles.stateBox}>
-              <Text style={styles.stateEmoji}>📡</Text>
+              <Icon name="search" size={32} color={colors.primary} />
               <Text style={styles.stateTitle}>Couldn't load the form</Text>
               <Text style={styles.stateText}>Check your connection and try again.</Text>
               <PressableScale onPress={loadCatalog} style={[styles.primaryButton, styles.retryButton]}>
@@ -380,7 +379,7 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
               </FadeInUp>
 
               <FadeInUp delay={300} style={styles.infoBox}>
-                <Text style={styles.infoTitle}>🛡 Your information is safe</Text>
+                <View style={styles.infoTitleRow}><Icon name="lock" size={15} color={colors.primary} /><Text style={styles.infoTitle}>Your information is safe</Text></View>
                 <Text style={styles.infoText}>
                   We only use your information to personalize your experience and will never share it.
                 </Text>
@@ -447,11 +446,6 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
           )}
         </View>
 
-        {step !== 3 && (
-          <PressableScale onPress={() => signOutEverywhere()} style={styles.logoutButton}>
-            <Text style={styles.logoutText}>Log out</Text>
-          </PressableScale>
-        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -464,16 +458,17 @@ const styles = StyleSheet.create({
   hero: {
     backgroundColor: colors.primary,
     paddingHorizontal: spacing.xl,
-    paddingBottom: 64,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
+    paddingTop: spacing.lg,
+    paddingBottom: 68,
+    borderBottomLeftRadius: 34,
+    borderBottomRightRadius: 34,
     overflow: 'hidden',
   },
   brand: { color: colors.onPrimary, fontSize: 20, fontWeight: '800', marginBottom: spacing.lg },
   brandAccent: { color: colors.accent },
   heroText: { marginBottom: spacing.xl },
-  heading: { color: colors.onPrimary, fontSize: 26, fontWeight: '800', marginBottom: spacing.sm },
-  subheading: { color: '#C9D6E8', fontSize: 14, lineHeight: 20 },
+  heading: { color: colors.onPrimary, fontSize: 28, fontWeight: '800', letterSpacing: -0.4, marginBottom: spacing.sm },
+  subheading: { color: '#D6E2F0', fontSize: 15, lineHeight: 22 },
 
   stepRow: { flexDirection: 'row', alignItems: 'center' },
   dot: {
@@ -511,17 +506,18 @@ const styles = StyleSheet.create({
     ...shadow.card,
   },
   group: { marginTop: spacing.md },
-  cardTitle: { color: colors.text, fontSize: 18, fontWeight: '700', marginBottom: 4 },
-  cardHint: { color: colors.textMuted, fontSize: 13 },
+  cardTitle: { color: colors.text, fontSize: 19, fontWeight: '800', marginBottom: 5 },
+  cardHint: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
 
   infoBox: {
     backgroundColor: colors.primaryTint,
-    borderRadius: radius.button,
+    borderRadius: radius.card,
     padding: spacing.lg,
     marginTop: spacing.xl,
     marginBottom: spacing.lg,
   },
-  infoTitle: { color: colors.primary, fontWeight: '700', fontSize: 13, marginBottom: 4 },
+  infoTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: 4 },
+  infoTitle: { color: colors.primary, fontWeight: '700', fontSize: 13 },
   infoText: { color: colors.textMuted, fontSize: 12, lineHeight: 17 },
 
   primaryButton: {
@@ -540,7 +536,6 @@ const styles = StyleSheet.create({
   retryButton: { alignSelf: 'stretch', marginTop: spacing.lg },
 
   stateBox: { alignItems: 'center', paddingVertical: spacing.xl },
-  stateEmoji: { fontSize: 36, marginBottom: spacing.sm },
   stateTitle: { color: colors.text, fontSize: 16, fontWeight: '700', marginBottom: 4 },
   stateText: { color: colors.textMuted, fontSize: 13, marginTop: spacing.sm, textAlign: 'center' },
 
@@ -560,6 +555,4 @@ const styles = StyleSheet.create({
   doneText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', marginTop: spacing.sm, lineHeight: 20 },
   doneButtonWrap: { alignSelf: 'stretch', marginTop: spacing.xl },
 
-  logoutButton: { alignItems: 'center', paddingVertical: spacing.lg, marginTop: spacing.sm },
-  logoutText: { color: colors.textMuted, fontSize: 13 },
 });

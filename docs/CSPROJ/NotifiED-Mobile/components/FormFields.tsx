@@ -63,17 +63,17 @@ export function SelectField({ label, value, placeholder, disabled, onPress }: Se
 }
 
 const styles = StyleSheet.create({
-  label: { color: colors.text, fontSize: 13, fontWeight: '600', marginBottom: 6 },
+  label: { color: colors.text, fontSize: 13, fontWeight: '700', marginBottom: 7 },
   optional: { color: colors.textMuted, fontSize: 11, fontWeight: '400' },
-  box: { borderWidth: 1.5, borderRadius: radius.button - 2 },
-  input: { paddingHorizontal: 14, paddingVertical: 12, color: colors.text, fontSize: 15 },
+  box: { borderWidth: 1, borderRadius: radius.button },
+  input: { paddingHorizontal: 15, paddingVertical: 13, color: colors.text, fontSize: 15, minHeight: 50 },
   select: {
-    backgroundColor: colors.background,
-    borderWidth: 1.5,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.button - 2,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
+    borderRadius: radius.button,
+    paddingHorizontal: 15,
+    paddingVertical: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

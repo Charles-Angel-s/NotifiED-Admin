@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radius, shadow, spacing } from '../theme';
+import Icon from '../components/Icon';
 
 export default function AccessDeniedScreen({ navigation, route }: any) {
   const email = route?.params?.email ?? 'This account';
@@ -11,7 +12,7 @@ export default function AccessDeniedScreen({ navigation, route }: any) {
     <SafeAreaView style={styles.container} edges={['top']}>
       <StatusBar style="dark" />
       <View style={styles.card}>
-        <Text style={styles.emoji}>🚫</Text>
+        <View style={styles.iconBadge}><Icon name="profile" size={30} color={colors.danger} /></View>
         <Text style={styles.title}>Access Restricted</Text>
         <Text style={styles.subtitle}>
           {email} is not a registered APC student account. Notified is only available to
@@ -41,8 +42,8 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
     ...shadow.card,
   },
-  emoji: { fontSize: 48, marginBottom: spacing.lg },
-  title: { color: colors.primary, fontSize: 22, fontWeight: '700', marginBottom: spacing.sm },
+  iconBadge: { width: 68, height: 68, borderRadius: 24, backgroundColor: colors.dangerTint, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.lg },
+  title: { color: colors.text, fontSize: 23, fontWeight: '800', marginBottom: spacing.sm },
   subtitle: {
     color: colors.textMuted,
     fontSize: 14,

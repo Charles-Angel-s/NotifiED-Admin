@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { FadeInUp, PressableScale } from './motion';
 import { colors, radius, spacing } from '../theme';
+import Icon from './Icon';
 import { groupOrgsByCategory, type Org } from '../utils/catalog';
 
 type Props = {
@@ -42,10 +43,10 @@ function OrgChip({
   return (
     <Animated.View style={{ transform: [{ scale: pop }] }}>
       <PressableScale onPress={onPress} scaleTo={0.94} style={[styles.orgChip, selected && styles.orgChipSelected]}>
-        <Text style={[styles.orgText, selected && styles.orgTextSelected]}>
-          {selected ? '✓ ' : suggested ? '★ ' : ''}
-          {label}
-        </Text>
+        <View style={styles.orgChipContent}>
+          {selected ? <Icon name="check" size={14} color={colors.onPrimary} /> : suggested ? <Icon name="star" size={14} color={colors.warning} filled /> : null}
+          <Text style={[styles.orgText, selected && styles.orgTextSelected]}>{label}</Text>
+        </View>
       </PressableScale>
     </Animated.View>
   );
@@ -62,7 +63,7 @@ export default function OrgFollowPicker({ organizations, selectedIds, onToggle, 
   if (organizations.length === 0) {
     return (
       <View style={styles.emptyBox}>
-        <Text style={styles.emptyEmoji}>🏫</Text>
+        <Icon name="organizations" size={34} color={colors.primary} />
         <Text style={styles.emptyTitle}>No organizations yet</Text>
         <Text style={styles.emptyText}>Organizations show up here once the admin approves them.</Text>
       </View>
@@ -90,7 +91,7 @@ export default function OrgFollowPicker({ organizations, selectedIds, onToggle, 
       {activeCategory && (
         <FadeInUp key={activeCategory} distance={10} style={styles.orgSection}>
           <Text style={styles.orgSectionTitle}>{activeCategory} Organizations</Text>
-          {hasSuggestions && <Text style={styles.suggestedHint}>★ Suggested for your school</Text>}
+          {hasSuggestions && <View style={styles.suggestedHint}><Icon name="star" size={13} color={colors.warning} filled /><Text style={styles.suggestedHintText}>Suggested for your school</Text></View>}
           <View style={styles.chipRow}>
             {grouped[activeCategory].map((org) => (
               <OrgChip
@@ -114,7 +115,6 @@ export default function OrgFollowPicker({ organizations, selectedIds, onToggle, 
 
 const styles = StyleSheet.create({
   emptyBox: { alignItems: 'center', paddingVertical: spacing.xl },
-  emptyEmoji: { fontSize: 36, marginBottom: spacing.sm },
   emptyTitle: { color: colors.text, fontSize: 15, fontWeight: '700', marginBottom: 4 },
   emptyText: { color: colors.textMuted, fontSize: 13, textAlign: 'center' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
@@ -131,7 +131,8 @@ const styles = StyleSheet.create({
   categoryTextActive: { color: colors.onPrimary },
   orgSection: { marginTop: spacing.sm, marginBottom: spacing.sm },
   orgSectionTitle: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: spacing.sm },
-  suggestedHint: { color: colors.textMuted, fontSize: 11, marginBottom: spacing.sm },
+  suggestedHint: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: spacing.sm },
+  suggestedHintText: { color: colors.textMuted, fontSize: 11 },
   orgChip: {
     backgroundColor: colors.surface,
     borderWidth: 1.5,
@@ -142,6 +143,7 @@ const styles = StyleSheet.create({
   },
   orgChipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   orgText: { color: colors.text, fontSize: 13 },
+  orgChipContent: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   orgTextSelected: { color: colors.onPrimary, fontWeight: '600' },
   selectedCount: { color: colors.primary, fontSize: 12, fontWeight: '700', marginTop: spacing.xs, textAlign: 'center' },
 });

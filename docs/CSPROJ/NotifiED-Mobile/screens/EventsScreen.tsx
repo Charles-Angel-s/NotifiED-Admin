@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import {
@@ -20,6 +20,7 @@ import { getSession } from '../utils/auth';
 import { supabase } from '../utils/supabase';
 import { readPersistentCache, writePersistentCache } from '../utils/persistentCache';
 import { colors, radius, shadow, spacing } from '../theme';
+import Icon from '../components/Icon';
 
 type Relation<T> = T | T[] | null;
 type EventOrganization = { organization_id: string; organization_role: string | null; is_primary: boolean; organization: Relation<{ name: string }> };
@@ -273,6 +274,18 @@ export default function EventsScreen() {
 
   useEffect(() => { void loadEvents(); }, [loadEvents]);
 
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void (async () => {
+      const session = await getSession();
+      if (!session?.userId) return;
+      const { data, error: followedError } = await supabase.from('student_followed_organizations')
+        .select('organization_id').eq('student_id', session.userId);
+      if (active && !followedError) setFollowedOrganizationIds((data ?? []).map((row: any) => row.organization_id));
+    })();
+    return () => { active = false; };
+  }, []));
+
   async function handleScannedQr(data: string) {
     if (scannedRef.current) return;
     scannedRef.current = true;
@@ -420,15 +433,17 @@ export default function EventsScreen() {
     const closed = registrationClosed(event);
     const saved = savedEventIds.includes(event.id);
     const isPast = new Date(event.end_datetime).getTime() < Date.now();
+    const followingOrganization = event.organizers.some((host) =>
+      (host.organization_role ?? 'host') === 'host' && followedOrganizationIds.includes(host.organization_id));
     return <View key={`${featured ? 'featured-' : ''}${event.id}`} style={[styles.eventCard, featured && styles.featuredCard]}>
       {event.poster_url ? <Image source={{ uri: event.poster_url }} style={styles.poster} resizeMode="cover" /> : null}
       <View style={styles.eventCardBody}>
         <View style={styles.cardMetaRow}>
-          <Text style={styles.categoryLabel}>{featured ? '✦ FEATURED · ' : ''}{one(event.category)?.name ?? 'Campus event'}</Text>
+          <View style={styles.categoryLabelRow}>{featured ? <><Icon name="sparkle" size={13} color={colors.warning} /><Text style={styles.featuredLabel}>Featured · </Text></> : null}<Text style={styles.categoryLabel}>{one(event.category)?.name ?? 'Campus event'}</Text></View>
           <View style={styles.cardActions}>
             {registered ? <Text style={styles.registeredBadge}>Registered</Text> : null}
             <TouchableOpacity style={styles.saveButton} disabled={savingSavedEventId === event.id} onPress={() => void toggleSavedEvent(event)} accessibilityRole="button" accessibilityLabel={saved ? `Remove ${event.title} from saved events` : `Save ${event.title}`}>
-              <Text style={[styles.saveIcon, saved && styles.saveIconActive]}>{saved ? '★' : '☆'}</Text>
+              <Icon name="star" size={19} color={saved ? colors.warning : colors.textMuted} filled={saved} />
             </TouchableOpacity>
           </View>
         </View>
@@ -436,6 +451,7 @@ export default function EventsScreen() {
         <Text style={styles.eventMeta}>{formatDateTime(event.start_datetime)}</Text>
         <Text style={styles.eventMeta}>{one(event.venue)?.name ?? 'Venue to be announced'}{event.venue_details ? ` · ${event.venue_details}` : ''}</Text>
         <Text style={styles.hostText}>{event.event_type === 'general' ? event.host_name : eventHosts(event, 'host').join(', ') || 'Student organization event'}</Text>
+        {followingOrganization ? <Text style={styles.followingOrganization}>Following this organization</Text> : null}
         <TouchableOpacity onPress={() => { setSelectedEvent(event); setShowRegistrationReview(false); }} accessibilityRole="button">
           <Text style={styles.openDetails}>View details  ›</Text>
         </TouchableOpacity>
@@ -457,7 +473,7 @@ export default function EventsScreen() {
         <Text style={styles.heading}>Events</Text>
         <Text style={styles.subtitle}>Discover approved campus events and register in a few steps.</Text>
         <TouchableOpacity style={styles.scanButton} onPress={() => { scannedRef.current = false; setShowScanner(true); }} accessibilityRole="button">
-          <Text style={styles.scanButtonText}>▦  Scan event QR</Text>
+          <View style={styles.scanButtonInner}><Icon name="qrScan" size={18} color={colors.onPrimary} /><Text style={styles.scanButtonText}>Scan event QR</Text></View>
         </TouchableOpacity>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sectionTabs}>
           {([
@@ -504,7 +520,7 @@ export default function EventsScreen() {
                 {selectedEvent.poster_url ? <Image source={{ uri: selectedEvent.poster_url }} style={styles.detailHeroImage} resizeMode="cover" /> : null}
                 <View style={styles.heroShade} />
                 <View style={styles.heroText}>
-                  <Text style={styles.heroBadge}>✦ {one(selectedEvent.category)?.name ?? 'Campus event'}</Text>
+                  <View style={styles.heroBadgeRow}><Icon name="sparkle" size={15} color={colors.accent} /><Text style={styles.heroBadge}>{one(selectedEvent.category)?.name ?? 'Campus event'}</Text></View>
                   <Text style={styles.heroTitle}>{selectedEvent.title}</Text>
                   <Text style={styles.heroHost}>{selectedEvent.event_type === 'general' ? selectedEvent.host_name || 'Campus event' : eventHosts(selectedEvent, 'host').join(', ') || 'Student organization event'}</Text>
                 </View>
@@ -533,7 +549,7 @@ export default function EventsScreen() {
               </View>
 
               <View style={styles.registrationStatus}>
-                <View style={styles.statusCheck}><Text style={styles.statusCheckText}>{registrations[selectedEvent.id] === 'registered' ? '✓' : '○'}</Text></View>
+                <View style={styles.statusCheck}>{registrations[selectedEvent.id] === 'registered' ? <Icon name="check" size={18} color={colors.success} /> : <View style={styles.statusOpenMark} />}</View>
                 <View style={styles.statusCopy}>
                   <Text style={styles.statusLabel}>Registration status</Text>
                   <Text style={[styles.statusValue, registrations[selectedEvent.id] === 'registered' && styles.statusRegistered]}>{registrations[selectedEvent.id] === 'registered' ? 'Registered' : selectedEvent.registration_required ? (cachedEventsOnly ? 'Unavailable offline' : selectedRegistrationError ? 'Closed' : 'Open') : 'Not required'}</Text>
@@ -617,7 +633,7 @@ function EditableRegistrationField({ label, value, onChangeText, keyboardType = 
 }
 
 function RequirementRow({ text }: { text: string }) {
-  return <View style={styles.requirementRow}><Text style={styles.requirementIcon}>☆</Text><Text style={styles.requirementText}>{text}</Text></View>;
+  return <View style={styles.requirementRow}><Icon name="star" size={17} color={colors.warning} /><Text style={styles.requirementText}>{text}</Text></View>;
 }
 
 function formatShortDate(value: string) {
@@ -630,43 +646,47 @@ function formatShortTime(value: string) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl },
+  content: { paddingHorizontal: 20, paddingTop: spacing.md, paddingBottom: spacing.xxl },
   sectionTabs: { paddingBottom: spacing.md, paddingRight: spacing.md, gap: spacing.sm },
   sectionTab: { borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingVertical: 9, paddingHorizontal: 15 },
   sectionTabSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   sectionTabText: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
   sectionTabTextSelected: { color: colors.onPrimary },
-  scanButton: { alignSelf: 'flex-start', backgroundColor: colors.primary, borderRadius: radius.pill, paddingVertical: 10, paddingHorizontal: spacing.md, marginBottom: spacing.md },
+  scanButton: { alignSelf: 'flex-start', backgroundColor: colors.primary, borderRadius: radius.pill, paddingVertical: 11, paddingHorizontal: spacing.md, marginBottom: spacing.md },
+  scanButtonInner: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   scanButtonText: { color: colors.onPrimary, fontSize: 13, fontWeight: '800' },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
   loadingText: { marginTop: spacing.md, color: colors.textMuted, fontSize: 14 },
   eyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, marginBottom: spacing.xs },
   heading: { color: colors.text, fontSize: 28, fontWeight: '800' },
-  subtitle: { color: colors.textMuted, fontSize: 14, lineHeight: 20, marginTop: spacing.xs, marginBottom: spacing.lg },
-  search: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.button, paddingHorizontal: spacing.md, paddingVertical: 13, color: colors.text, marginBottom: spacing.md },
+  subtitle: { color: colors.textMuted, fontSize: 15, lineHeight: 22, marginTop: spacing.xs, marginBottom: spacing.lg },
+  search: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.button, paddingHorizontal: spacing.lg, paddingVertical: 14, color: colors.text, marginBottom: spacing.md },
   chipRow: { paddingBottom: spacing.md, paddingRight: spacing.md },
   chip: { borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingVertical: 8, paddingHorizontal: 13, marginRight: spacing.sm },
   chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   chipText: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
   chipTextSelected: { color: colors.onPrimary },
   resultCount: { color: colors.textMuted, fontSize: 12, marginBottom: spacing.sm },
-  eventCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.card, overflow: 'hidden', marginBottom: spacing.md, ...shadow.card },
-  poster: { width: '100%', height: 176, backgroundColor: colors.primaryTint },
-  eventCardBody: { padding: spacing.md },
+  eventCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.card, overflow: 'hidden', marginBottom: spacing.lg, ...shadow.card },
+  poster: { width: '100%', height: 190, backgroundColor: colors.primaryTint },
+  eventCardBody: { padding: spacing.lg },
   cardMetaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
+  categoryLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
   categoryLabel: { color: colors.primary, fontSize: 11, fontWeight: '800', textTransform: 'uppercase', flexShrink: 1 },
+  featuredLabel: { color: colors.warning, fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
   registeredBadge: { color: colors.success, fontSize: 11, fontWeight: '800' },
-  eventTitle: { color: colors.text, fontSize: 18, fontWeight: '800', marginTop: spacing.sm },
-  eventMeta: { color: colors.textMuted, fontSize: 13, lineHeight: 19, marginTop: spacing.xs },
+  eventTitle: { color: colors.text, fontSize: 20, lineHeight: 25, fontWeight: '800', marginTop: spacing.sm },
+  eventMeta: { color: colors.textMuted, fontSize: 14, lineHeight: 20, marginTop: spacing.xs },
   hostText: { color: colors.text, fontSize: 13, fontWeight: '600', marginTop: spacing.sm },
+  followingOrganization: { color: colors.success, fontSize: 12, fontWeight: '700', marginTop: spacing.xs },
   openDetails: { color: colors.primary, fontSize: 12, fontWeight: '800', marginTop: spacing.md },
   registrationNote: { color: colors.success, fontSize: 12, fontWeight: '700', marginTop: spacing.sm },
   closedNote: { color: colors.danger },
   cardActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   saveButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
   saveIcon: { color: colors.textMuted, fontSize: 23, lineHeight: 26 },
-  saveIconActive: { color: '#E5A900' },
-  featuredCard: { borderColor: '#E5B62B', borderWidth: 2, width: 310, marginRight: spacing.md },
+  saveIconActive: { color: colors.warning },
+  featuredCard: { borderColor: colors.accent, borderWidth: 2, width: 310, marginRight: spacing.md },
   featuredCarousel: { paddingBottom: spacing.sm, paddingRight: spacing.md },
   listHeadingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.md, marginBottom: spacing.xs },
   listHeading: { color: colors.text, fontSize: 18, fontWeight: '800' },
@@ -676,7 +696,7 @@ const styles = StyleSheet.create({
   emptyCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.card, padding: spacing.xl, alignItems: 'center' },
   emptyTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
   emptyText: { color: colors.textMuted, fontSize: 13, marginTop: spacing.xs, textAlign: 'center' },
-  errorBox: { backgroundColor: '#FDEDEC', borderColor: '#F5C6C2', borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginBottom: spacing.md },
+  errorBox: { backgroundColor: colors.dangerTint, borderColor: '#F2C9C5', borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginBottom: spacing.md },
   errorText: { color: colors.danger, fontSize: 13 },
   retryText: { color: colors.primary, fontSize: 13, fontWeight: '700', marginTop: spacing.sm },
   modalScreen: { flex: 1, backgroundColor: colors.background },
@@ -690,9 +710,10 @@ const styles = StyleSheet.create({
   detailHeroImage: StyleSheet.absoluteFill,
   heroShade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(8, 26, 48, 0.56)' },
   heroText: { padding: spacing.lg },
-  heroBadge: { color: '#FFD451', fontSize: 12, fontWeight: '800', textTransform: 'uppercase', marginBottom: spacing.sm },
-  heroTitle: { color: '#FFFFFF', fontSize: 25, lineHeight: 31, fontWeight: '900' },
-  heroHost: { color: '#E5EDF7', fontSize: 13, fontWeight: '600', marginTop: spacing.sm },
+  heroBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: spacing.sm },
+  heroBadge: { color: colors.accent, fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
+  heroTitle: { color: colors.onPrimary, fontSize: 27, lineHeight: 33, fontWeight: '900' },
+  heroHost: { color: '#E5EDF7', fontSize: 14, fontWeight: '600', marginTop: spacing.sm },
   eventFacts: { flexDirection: 'row', backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.button, paddingVertical: spacing.md, marginBottom: spacing.md },
   eventFact: { flex: 1, alignItems: 'center', paddingHorizontal: spacing.xs, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border },
   factIcon: { color: colors.primary, fontSize: 20, fontWeight: '800', marginBottom: 2 },
@@ -702,16 +723,17 @@ const styles = StyleSheet.create({
   requirementRow: { flexDirection: 'row', alignItems: 'flex-start', marginTop: spacing.sm, gap: spacing.sm },
   requirementIcon: { color: '#E4AA16', fontSize: 17, fontWeight: '800', lineHeight: 20 },
   requirementText: { color: colors.textMuted, fontSize: 13, lineHeight: 19, flex: 1 },
-  registrationStatus: { flexDirection: 'row', alignItems: 'center', padding: spacing.md, backgroundColor: '#F0FBF6', borderColor: '#48C89B', borderWidth: 1, borderRadius: radius.button, marginBottom: spacing.md },
+  registrationStatus: { flexDirection: 'row', alignItems: 'center', padding: spacing.md, backgroundColor: colors.successTint, borderColor: '#B9DEC6', borderWidth: 1, borderRadius: radius.button, marginBottom: spacing.md },
   statusCheck: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#D9F5E9', alignItems: 'center', justifyContent: 'center', marginRight: spacing.sm },
   statusCheckText: { color: '#139B6B', fontSize: 20, fontWeight: '800' },
+  statusOpenMark: { width: 13, height: 13, borderWidth: 2, borderColor: colors.success, borderRadius: 8 },
   statusCopy: { flex: 1 },
   statusLabel: { color: colors.textMuted, fontSize: 10 },
-  statusValue: { color: '#149B6B', fontSize: 16, fontWeight: '800', marginTop: 2 },
+  statusValue: { color: colors.success, fontSize: 16, fontWeight: '800', marginTop: 2 },
   statusRegistered: { color: colors.primary },
   statusHint: { color: colors.textMuted, fontSize: 10, marginTop: 2 },
   slotsCopy: { borderLeftColor: '#B6DCCB', borderLeftWidth: 1, paddingLeft: spacing.sm, alignItems: 'flex-start' },
-  slotsValue: { color: '#149B6B', fontSize: 14, fontWeight: '900', marginTop: 3 },
+  slotsValue: { color: colors.success, fontSize: 14, fontWeight: '900', marginTop: 3 },
   modalFooter: { padding: spacing.md, backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: 1 },
   footerError: { color: colors.danger, fontSize: 12, marginBottom: spacing.sm },
   footerButton: { marginTop: 0 },
@@ -725,7 +747,7 @@ const styles = StyleSheet.create({
   disabledButton: { opacity: 0.45 },
   secondaryButton: { minHeight: 46, borderRadius: radius.button, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', marginTop: spacing.sm },
   secondaryButtonText: { color: colors.primary, fontSize: 14, fontWeight: '700' },
-  successBox: { backgroundColor: '#E8F5E9', borderRadius: radius.button, padding: spacing.md, marginTop: spacing.lg },
+  successBox: { backgroundColor: colors.successTint, borderRadius: radius.button, padding: spacing.md, marginTop: spacing.lg },
   successText: { color: colors.success, fontSize: 14, fontWeight: '700' },
   profileReviewCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.card, paddingHorizontal: spacing.md, marginVertical: spacing.lg },
   profileLine: { paddingVertical: spacing.sm, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth },

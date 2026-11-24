@@ -14,6 +14,7 @@ import { clearSession, getSession } from '../utils/auth';
 import { fetchSchoolsAndPrograms, yearLevelOptionsFor, type Program, type School } from '../utils/catalog';
 import { supabase } from '../utils/supabase';
 import { colors, radius, shadow, spacing } from '../theme';
+import Icon from '../components/Icon';
 
 type StudentRow = {
   id: string;
@@ -174,13 +175,13 @@ export default function ProfileScreen({ navigation }: any) {
 
         <Text style={styles.label}>Full Name</Text>
         <View style={styles.readOnlyField}>
-          <Text style={styles.fieldIcon}>♙</Text><View style={styles.fieldDivider} />
+          <Icon name="profile" size={18} color={colors.primary} /><View style={styles.fieldDivider} />
           <Text style={styles.readOnlyFieldText}>{student.full_name}</Text>
         </View>
 
         <Text style={styles.label}>Student ID</Text>
         <View style={styles.readOnlyField}>
-          <Text style={styles.fieldIcon}>▤</Text><View style={styles.fieldDivider} />
+          <Icon name="calendar" size={18} color={colors.primary} /><View style={styles.fieldDivider} />
           <Text style={styles.readOnlyFieldText}>{student.student_number}</Text>
         </View>
 
@@ -196,7 +197,7 @@ export default function ProfileScreen({ navigation }: any) {
           )}
           accessibilityRole="button"
         >
-          <View style={styles.privacyIcon}><Text style={styles.privacyIconText}>◇</Text></View>
+          <View style={styles.privacyIcon}><Icon name="lock" size={19} color={colors.primary} /></View>
           <View style={styles.privacyCopy}>
             <Text style={styles.privacyTitle}>Privacy & security</Text>
             <Text style={styles.privacySubtitle}>Manage your password and account privacy.</Text>
@@ -224,23 +225,23 @@ export default function ProfileScreen({ navigation }: any) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   centered: { alignItems: 'center', justifyContent: 'center' },
-  scrollContent: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 36 },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 },
+  scrollContent: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 40 },
+  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 28 },
   brand: { color: colors.primary, fontSize: 22, fontWeight: '800' },
   brandAccent: { color: colors.accent },
   topBarSubtitle: { color: colors.textMuted, fontSize: 12, fontWeight: '600', marginTop: 1 },
   headerAvatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.primary, borderWidth: 3, borderColor: colors.surface, alignItems: 'center', justifyContent: 'center', ...shadow.card },
   headerAvatarText: { color: colors.onPrimary, fontSize: 15, fontWeight: '800' },
-  heading: { color: colors.text, fontSize: 24, fontWeight: '800', marginBottom: 6 },
-  headingCaption: { color: colors.textMuted, fontSize: 13, lineHeight: 19, marginBottom: 22 },
-  sectionTitle: { color: colors.text, fontSize: 14, fontWeight: '800', marginBottom: 2 },
+  heading: { color: colors.text, fontSize: 28, fontWeight: '800', letterSpacing: -0.4, marginBottom: 6 },
+  headingCaption: { color: colors.textMuted, fontSize: 14, lineHeight: 21, marginBottom: 24 },
+  sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '800', marginBottom: 2 },
   label: { color: colors.text, fontSize: 12, fontWeight: '700', marginBottom: 6, marginTop: 11 },
-  readOnlyField: { minHeight: 48, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.primary, borderRadius: radius.button, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center' },
-  fieldIcon: { width: 28, textAlign: 'center', color: colors.accent, fontSize: 19, fontWeight: '700' },
-  fieldDivider: { height: 22, width: 1, backgroundColor: colors.primary, marginHorizontal: 8 },
-  readOnlyFieldText: { color: colors.text, fontSize: 14, flex: 1 },
+  readOnlyField: { minHeight: 52, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.button, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
+  fieldIcon: { width: 28, textAlign: 'center', color: colors.primary, fontSize: 19, fontWeight: '700' },
+  fieldDivider: { height: 22, width: 1, backgroundColor: colors.border, marginHorizontal: 11 },
+  readOnlyFieldText: { color: colors.text, fontSize: 15, flex: 1, fontWeight: '600' },
   academicFields: { marginTop: 2 },
-  privacyCard: { minHeight: 72, marginTop: 18, padding: 12, borderRadius: radius.button, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center' },
+  privacyCard: { minHeight: 76, marginTop: 20, padding: 14, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', ...shadow.card },
   privacyIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center', marginRight: 11 },
   privacyIconText: { color: colors.primary, fontSize: 20, fontWeight: '800' },
   privacyCopy: { flex: 1 },

@@ -7,6 +7,7 @@ import LoginScreen from './screens/LoginScreen';
 import MainTabs from './screens/MainTabs';
 import AccessDeniedScreen from './screens/AccessDeniedScreen';
 import ProfileSetupScreen from './screens/ProfileSetupScreen';
+import NotificationScreen from './screens/NotificationScreen';
 import { studentProfileExists } from './utils/auth';
 import { supabase } from './utils/supabase';
 import { colors } from './theme';
@@ -75,6 +76,7 @@ export default function App() {
           <Stack.Screen name="Dashboard" component={MainTabs} />
           <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
           <Stack.Screen name="AccessDenied" component={AccessDeniedScreen} />
+          <Stack.Screen name="Notifications" component={NotificationScreen} />
         </Stack.Navigator>
       </NavigationContainer>
     </SafeAreaProvider>

@@ -127,10 +127,15 @@ export default function LoginScreen({ navigation }: any) {
           onPress={() => promptAsync()}
         >
           {busy ? (
-            <ActivityIndicator color={colors.onAccent} />
+            <ActivityIndicator color={colors.onPrimary} />
           ) : (
             <>
-              <Text style={styles.msIcon}>⊞</Text>
+              <View style={styles.msIcon}>
+                <View style={[styles.msTile, { backgroundColor: '#F35325' }]} />
+                <View style={[styles.msTile, { backgroundColor: '#81BC06' }]} />
+                <View style={[styles.msTile, { backgroundColor: '#05A6F0' }]} />
+                <View style={[styles.msTile, { backgroundColor: '#FFBA08' }]} />
+              </View>
               <Text style={styles.msButtonText}>Continue with Microsoft</Text>
             </>
           )}
@@ -146,13 +151,13 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   hero: {
     backgroundColor: colors.primary,
-    paddingTop: spacing.xl,
-    paddingBottom: 72,
+    paddingTop: spacing.xxl,
+    paddingBottom: 76,
     paddingHorizontal: spacing.xl,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
+    borderBottomLeftRadius: 34,
+    borderBottomRightRadius: 34,
   },
-  brand: { color: colors.onPrimary, fontSize: 34, fontWeight: '800' },
+  brand: { color: colors.onPrimary, fontSize: 38, fontWeight: '800', letterSpacing: -1 },
   brandAccent: { color: colors.accent },
   tagline: { color: '#C9D6E8', fontSize: 14, marginTop: spacing.sm, lineHeight: 20 },
   card: {
@@ -160,23 +165,24 @@ const styles = StyleSheet.create({
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: colors.border,
-    marginHorizontal: spacing.xl,
-    marginTop: -40,
+    marginHorizontal: 22,
+    marginTop: -42,
     padding: spacing.xl,
     ...shadow.card,
   },
-  heading: { color: colors.text, fontSize: 22, fontWeight: '700', marginBottom: spacing.xs },
-  subheading: { color: colors.textMuted, fontSize: 14, marginBottom: spacing.xl },
+  heading: { color: colors.text, fontSize: 24, fontWeight: '800', letterSpacing: -0.3, marginBottom: spacing.xs },
+  subheading: { color: colors.textMuted, fontSize: 14, lineHeight: 20, marginBottom: spacing.xl },
   msButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accent,
+    backgroundColor: colors.primary,
     borderRadius: radius.button,
     paddingVertical: 15,
   },
   msButtonDisabled: { opacity: 0.6 },
-  msIcon: { color: colors.onAccent, fontSize: 18, marginRight: 10 },
-  msButtonText: { color: colors.onAccent, fontSize: 15, fontWeight: '700' },
+  msIcon: { width: 20, height: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 2, marginRight: 10 },
+  msTile: { width: 9, height: 9 },
+  msButtonText: { color: colors.onPrimary, fontSize: 15, fontWeight: '700' },
   terms: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: spacing.xl },
 });

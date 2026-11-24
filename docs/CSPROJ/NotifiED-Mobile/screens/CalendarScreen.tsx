@@ -13,10 +13,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchMonthEvents } from '../utils/graph';
-import { signOutEverywhere } from '../utils/auth';
+import { getSession, signOutEverywhere } from '../utils/auth';
 import { supabase } from '../utils/supabase';
 import { readPersistentCache, writePersistentCache } from '../utils/persistentCache';
 import { colors, radius, shadow, spacing } from '../theme';
+import Icon from '../components/Icon';
+import NotificationBell from '../components/NotificationBell';
 import {
   CalEvent,
   dayKey,
@@ -145,8 +147,29 @@ export default function CalendarScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<LoadError | null>(null);
   const [selected, setSelected] = useState<string>(todayKey);
+  const [studentInitials, setStudentInitials] = useState('S');
   const latestRequest = useRef(0);
   const { year, month } = cursor;
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadStudentInitials = async () => {
+      const session = await getSession();
+      if (!session?.userId) return;
+      const { data, error: profileError } = await supabase
+        .from('student')
+        .select('full_name')
+        .eq('id', session.userId)
+        .maybeSingle();
+      if (cancelled || profileError || !data?.full_name) return;
+      const nameParts = String(data.full_name).trim().split(/\s+/).filter(Boolean);
+      if (nameParts.length) {
+        setStudentInitials(`${nameParts[0][0]}${nameParts.length > 1 ? nameParts[nameParts.length - 1][0] : ''}`.toUpperCase());
+      }
+    };
+    void loadStudentInitials();
+    return () => { cancelled = true; };
+  }, []);
 
   const openStudentEmail = async () => {
     try {
@@ -286,18 +309,16 @@ export default function CalendarScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.brandBar}>
           <View style={styles.brandLeft}>
-            <View style={styles.calendarMark}><Text style={styles.calendarMarkText}>▦</Text></View>
-            <View><Text style={styles.brandName}>NotifiED</Text><Text style={styles.brandSubtitle}>Calendar</Text></View>
+            <View><Text style={styles.brandName}>Notifi<Text style={styles.brandAccent}>ED</Text></Text><Text style={styles.brandSubtitle}>Calendar</Text></View>
           </View>
           <View style={styles.brandActions}>
             <TouchableOpacity style={styles.emailButton} onPress={() => void openStudentEmail()} accessibilityRole="button" accessibilityLabel="Open student email">
-              <Text style={styles.emailGlyph}>✉</Text>
+              <Icon name="mail" size={20} color={colors.primary} />
             </TouchableOpacity>
-            <View style={styles.notificationButton}>
-              <Text style={styles.notificationGlyph}>🔔</Text>
-              <View style={styles.notificationBadge}><Text style={styles.notificationBadgeText}>3</Text></View>
-            </View>
-            <View style={styles.profilePlaceholder}><View style={styles.profileHead} /><View style={styles.profileBody} /></View>
+            <NotificationBell />
+            <TouchableOpacity style={styles.profilePlaceholder} onPress={() => navigation.navigate('Profile')} accessibilityRole="button" accessibilityLabel="Open profile">
+              <Text style={styles.profileInitials}>{studentInitials}</Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -322,7 +343,7 @@ export default function CalendarScreen() {
           {([['week', 'Week view'], ['month', 'Month view']] as [CalendarMode, string][]).map(([key, label]) => (
             <TouchableOpacity key={key} style={styles.modeMenuItem} onPress={() => { setMode(key); setModeMenuOpen(false); }}>
               <Text style={[styles.modeMenuText, mode === key && styles.modeMenuTextSelected]}>{label}</Text>
-              {mode === key ? <Text style={styles.modeCheck}>✓</Text> : null}
+              {mode === key ? <Icon name="check" size={14} color={colors.primary} /> : null}
             </TouchableOpacity>
           ))}
         </View>}
@@ -403,7 +424,7 @@ export default function CalendarScreen() {
               {event.posterUrl ? <Image source={{ uri: event.posterUrl }} style={styles.upcomingPoster} resizeMode="cover" /> : <View style={styles.upcomingPosterFallback}><Text style={styles.posterFallbackText}>EVENT</Text></View>}
               <Text style={styles.upcomingTitle} numberOfLines={2}>{event.subject}</Text>
               <Text style={styles.upcomingDate}>{event.startDate === todayKey ? 'Today' : event.startDate.slice(5).replace('-', '/')} · {formatTime(event.startTime)}</Text>
-              {!!event.location && <Text style={styles.upcomingVenue} numberOfLines={2}>⌖ {event.location}</Text>}
+              {!!event.location && <View style={styles.upcomingVenueRow}><Icon name="location" size={11} color={colors.primary} /><Text style={styles.upcomingVenue} numberOfLines={2}>{event.location}</Text></View>}
               <Text style={styles.upcomingLink}>View details ›</Text>
             </TouchableOpacity>) : <Text style={styles.detailEmpty}>No upcoming campus events.</Text>}
           </View>
@@ -471,21 +492,15 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   scroll: { paddingBottom: 40 },
   brandBar: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  brandLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  calendarMark: { width: 29, height: 29, borderRadius: 7, borderWidth: 1.5, borderColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  calendarMarkText: { color: colors.primary, fontSize: 20, lineHeight: 22, fontWeight: '700' },
-  brandName: { color: colors.primary, fontSize: 18, lineHeight: 20, fontWeight: '900' },
-  brandSubtitle: { color: colors.textMuted, fontSize: 9, lineHeight: 11, fontWeight: '600' },
+  brandLeft: { flexDirection: 'row', alignItems: 'center' },
+  brandName: { color: colors.primary, fontSize: 22, lineHeight: 25, fontWeight: '800' },
+  brandAccent: { color: colors.accent },
+  brandSubtitle: { color: colors.textMuted, fontSize: 12, lineHeight: 14, fontWeight: '600' },
   brandActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   emailButton: { width: 34, height: 36, alignItems: 'center', justifyContent: 'center' },
   emailGlyph: { color: colors.primary, fontSize: 22, fontWeight: '700' },
-  notificationButton: { width: 34, height: 36, alignItems: 'center', justifyContent: 'center', position: 'relative' },
-  notificationGlyph: { fontSize: 21 },
-  notificationBadge: { position: 'absolute', top: 0, right: 0, minWidth: 15, height: 15, borderRadius: 8, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.surface },
-  notificationBadgeText: { color: colors.onAccent, fontSize: 9, fontWeight: '900' },
-  profilePlaceholder: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden', paddingTop: 5 },
-  profileHead: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.onPrimary },
-  profileBody: { width: 22, height: 13, borderTopLeftRadius: 12, borderTopRightRadius: 12, marginTop: 2, backgroundColor: colors.onPrimary },
+  profilePlaceholder: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  profileInitials: { color: colors.onPrimary, fontSize: 12, fontWeight: '800' },
   headerCopy: { flex: 1, minWidth: 0, paddingRight: spacing.sm },
 
   header: {
@@ -496,7 +511,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.lg,
     paddingBottom: spacing.sm,
   },
-  title: { color: colors.text, fontSize: 25, fontWeight: '800' },
+  title: { color: colors.text, fontSize: 25, fontWeight: '800', letterSpacing: -0.4 },
   nav: { flexDirection: 'row' },
   navBtn: {
     width: 40,
@@ -615,7 +630,7 @@ const styles = StyleSheet.create({
   detailSubject: { color: colors.text, fontSize: 15, fontWeight: '600' },
   detailMeta: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
   struck: { textDecorationLine: 'line-through', color: colors.textMuted },
-  filterRow: { flexDirection: 'row', marginHorizontal: spacing.xl, marginBottom: spacing.md, padding: 4, borderRadius: radius.button, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  filterRow: { flexDirection: 'row', marginHorizontal: spacing.xl, marginBottom: spacing.md, padding: 4, borderRadius: radius.card, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   filterButton: { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: radius.button - 3 },
   filterButtonSelected: { backgroundColor: colors.primary },
   filterText: { color: colors.textMuted, fontSize: 11, fontWeight: '700' },
@@ -637,19 +652,20 @@ const styles = StyleSheet.create({
   timelineEvent: { position: 'absolute', left: 46, right: 2, borderRadius: 6, padding: 5, borderWidth: 1, borderColor: colors.border, zIndex: 2, overflow: 'hidden' },
   timelineCampus: { backgroundColor: colors.primary, borderColor: colors.primary },
   timelineCampusText: { color: colors.onPrimary },
-  timelineSchedule: { backgroundColor: '#FFF4CC', borderColor: colors.accent },
+  timelineSchedule: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
   timelineTime: { color: colors.primary, fontSize: 8, fontWeight: '800' },
   timelineTitle: { color: colors.text, fontSize: 9, fontWeight: '700', marginTop: 2 },
   timelineVenue: { color: colors.textMuted, fontSize: 8, marginTop: 2 },
   upcomingHeading: { color: colors.text, fontSize: 12, fontWeight: '800', marginBottom: spacing.xs },
-  upcomingCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.button, padding: 5, marginBottom: spacing.sm, ...shadow.card },
+  upcomingCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.button, padding: spacing.sm, marginBottom: spacing.sm, ...shadow.card },
   upcomingPoster: { width: '100%', height: 52, borderRadius: 6, backgroundColor: colors.primaryTint },
   upcomingPosterFallback: { width: '100%', height: 52, borderRadius: 6, backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center' },
   posterFallbackText: { color: colors.primary, fontSize: 9, fontWeight: '900' },
-  upcomingTitle: { color: colors.text, fontSize: 10, lineHeight: 13, fontWeight: '800', marginTop: 5 },
-  upcomingDate: { color: colors.textMuted, fontSize: 8, marginTop: 3 },
-  upcomingVenue: { color: colors.primary, fontSize: 8, fontWeight: '700', marginTop: 3 },
-  upcomingLink: { color: colors.onAccent, textAlign: 'center', backgroundColor: colors.accent, borderRadius: 5, paddingVertical: 5, marginTop: 5, fontSize: 9, fontWeight: '800' },
+  upcomingTitle: { color: colors.text, fontSize: 11, lineHeight: 14, fontWeight: '800', marginTop: 6 },
+  upcomingDate: { color: colors.textMuted, fontSize: 9, marginTop: 4 },
+  upcomingVenueRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3 },
+  upcomingVenue: { color: colors.primary, fontSize: 9, fontWeight: '700', flexShrink: 1 },
+  upcomingLink: { color: colors.onAccent, textAlign: 'center', backgroundColor: colors.accent, borderRadius: 8, paddingVertical: 6, marginTop: 7, fontSize: 10, fontWeight: '800' },
   weekPicker: { flexDirection: 'row', marginHorizontal: spacing.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.button, padding: 5 },
   weekDay: { flex: 1, alignItems: 'center', paddingVertical: spacing.sm, borderRadius: radius.button - 3 },
   weekDaySelected: { backgroundColor: colors.primary },

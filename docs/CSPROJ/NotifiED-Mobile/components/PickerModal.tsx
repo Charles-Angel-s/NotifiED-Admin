@@ -3,6 +3,7 @@ import {
   Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View,
 } from 'react-native';
 import { colors, radius, spacing } from '../theme';
+import Icon from './Icon';
 import type { Option } from '../utils/catalog';
 
 type Props = {
@@ -75,7 +76,7 @@ export default function PickerModal({ visible, title, options, selected, onSelec
                     onPress={() => onSelect(item.value)}
                   >
                     <Text style={[styles.itemText, isSelected && styles.itemTextSelected]}>{item.label}</Text>
-                    {isSelected && <Text style={styles.check}>✓</Text>}
+                    {isSelected && <Icon name="check" size={17} color={colors.primary} />}
                   </Pressable>
                 );
               })
