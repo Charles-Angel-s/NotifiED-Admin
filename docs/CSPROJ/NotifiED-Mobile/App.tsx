@@ -8,6 +8,7 @@ import MainTabs from './screens/MainTabs';
 import AccessDeniedScreen from './screens/AccessDeniedScreen';
 import ProfileSetupScreen from './screens/ProfileSetupScreen';
 import NotificationScreen from './screens/NotificationScreen';
+import AIAssistantScreen from './screens/AIAssistantScreen';
 import { studentProfileExists } from './utils/auth';
 import { supabase } from './utils/supabase';
 import { colors } from './theme';
@@ -77,6 +78,15 @@ export default function App() {
           <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
           <Stack.Screen name="AccessDenied" component={AccessDeniedScreen} />
           <Stack.Screen name="Notifications" component={NotificationScreen} />
+          <Stack.Screen
+            name="Assistant"
+            component={AIAssistantScreen}
+            options={{
+              presentation: 'transparentModal',
+              animation: 'none',
+              contentStyle: { backgroundColor: 'transparent' },
+            }}
+          />
         </Stack.Navigator>
       </NavigationContainer>
     </SafeAreaProvider>
