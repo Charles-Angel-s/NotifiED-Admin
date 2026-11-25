@@ -42,8 +42,16 @@ export default function App() {
           setInitialRoute('Login');
           return;
         }
-        const hasProfile = await studentProfileExists(userId);
-        setInitialRoute(hasProfile ? 'Dashboard' : 'ProfileSetup');
+        try {
+          const hasProfile = await studentProfileExists(userId);
+          setInitialRoute(hasProfile ? 'Dashboard' : 'ProfileSetup');
+        } catch (profileError) {
+          // A saved Supabase session is still a signed-in session while offline.
+          // Don't send the student to Login just because profile verification
+          // could not reach the server; signed-in screens can show cached data.
+          console.warn('Could not verify student profile during startup:', profileError);
+          setInitialRoute('Dashboard');
+        }
       } catch (err) {
         console.error(err);
         setInitialRoute('Login');

@@ -1,9 +1,11 @@
 import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 
 // "Who is signed in" is owned by Supabase (see supabase.ts). The Microsoft Graph
 // token is kept separately here because the calendar feature will need it.
 const GRAPH_KEY = 'notified_graph';
+const PROFILE_EXISTS_PREFIX = 'notified:student-profile-exists:v1:';
 
 export type GraphToken = {
   accessToken: string;
@@ -33,8 +35,22 @@ export async function studentProfileExists(userId: string): Promise<boolean> {
     .select('id')
     .eq('id', userId)
     .maybeSingle();
-  if (error) throw error;
-  return !!data;
+  if (error) {
+    // A cached profile result lets the app choose the right signed-in screen
+    // when it starts offline. It never replaces the server result when online.
+    const networkFailure =
+      !error.code && /network|fetch|timeout|connection|offline/i.test(error.message ?? '');
+    if (networkFailure) {
+      const cached = await AsyncStorage.getItem(`${PROFILE_EXISTS_PREFIX}${userId}`);
+      if (cached === 'true') return true;
+      if (cached === 'false') return false;
+    }
+    throw error;
+  }
+
+  const exists = !!data;
+  await AsyncStorage.setItem(`${PROFILE_EXISTS_PREFIX}${userId}`, String(exists)).catch(() => {});
+  return exists;
 }
 
 // ---------------------------------------------------------------------------
@@ -49,6 +65,7 @@ export async function getSession() {
   return user ? { email: user.email ?? '', userId: user.id } : null;
 }
 
-export async function markProfileCompleted() {
-  // no-op: profile completion is now "a student row exists"
+export async function markProfileCompleted(userId: string) {
+  // Cache only the completion flag, not the student's personal profile data.
+  await AsyncStorage.setItem(`${PROFILE_EXISTS_PREFIX}${userId}`, 'true').catch(() => {});
 }

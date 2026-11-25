@@ -6,6 +6,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../utils/supabase';
+import { markProfileCompleted } from '../utils/auth';
 import {
   fetchOrganizations, fetchSchoolsAndPrograms, yearLevelOptionsFor,
   type Org, type Program, type School,
@@ -277,6 +278,8 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
           return;
         }
       }
+
+      await markProfileCompleted(user.id);
 
       if (selectedOrgIds.length > 0) {
         const { error: followError } = await supabase.from('student_followed_organizations').upsert(
