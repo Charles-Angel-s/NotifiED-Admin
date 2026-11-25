@@ -15,11 +15,14 @@ WebBrowser.maybeCompleteAuthSession();
 // Real APC accounts need school admin approval for calendar access. Restore the
 // '@student.apc.edu.ph' check once that is granted.
 function isAuthorizedStudent(email: string): boolean {
-  return email.toLowerCase().startsWith('notified.test.apc');
+  return email.toLowerCase().endsWith("@student.apc.edu.ph");
 }
 
 export default function LoginScreen({ navigation }: any) {
-  const redirectUri = AuthSession.makeRedirectUri();
+  const expoGoRedirectUri = AuthSession.makeRedirectUri();
+  const redirectUri = expoGoRedirectUri.startsWith('exp://')
+    ? expoGoRedirectUri
+    : AuthSession.makeRedirectUri({ scheme: 'notifiedapp', path: 'auth' });
   const IS_TESTING = true;
   const [busy, setBusy] = useState(false);
 
