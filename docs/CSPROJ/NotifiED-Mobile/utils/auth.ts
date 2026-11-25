@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
+import { unregisterPushNotifications } from './pushNotifications';
 
 // "Who is signed in" is owned by Supabase (see supabase.ts). The Microsoft Graph
 // token is kept separately here because the calendar feature will need it.
@@ -23,6 +24,12 @@ export async function getGraphToken(): Promise<GraphToken | null> {
 }
 
 export async function signOutEverywhere() {
+  const { data } = await supabase.auth.getSession();
+  if (data.session?.user.id) {
+    await unregisterPushNotifications(data.session.user.id).catch((error) => {
+      console.warn('Could not unregister this device for push notifications.', error);
+    });
+  }
   await supabase.auth.signOut();
   await SecureStore.deleteItemAsync(GRAPH_KEY);
 }

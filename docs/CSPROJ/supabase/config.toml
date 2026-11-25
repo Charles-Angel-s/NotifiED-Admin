@@ -1,0 +1,7 @@
+project_id = "notified-app"
+
+[functions.ai-event-assistant]
+verify_jwt = true
+
+[functions.dispatch-push]
+verify_jwt = false

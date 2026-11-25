@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,6 +17,8 @@ import { supabase } from '../utils/supabase';
 import { colors, radius, shadow, spacing } from '../theme';
 import Icon from '../components/Icon';
 import ScreenSkeleton from '../components/ScreenSkeleton';
+import * as Notifications from 'expo-notifications';
+import { isPushNotificationsRegistered, registerPushNotifications, unregisterPushNotifications } from '../utils/pushNotifications';
 
 type NoticeKind = 'event' | 'followed-event' | 'organization' | 'organization-update' | 'event-reminder' | 'registration-deadline';
 type Notice = {
@@ -79,6 +82,8 @@ export default function NotificationScreen() {
   const [readIds, setReadIds] = useState<string[]>([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [studentId, setStudentId] = useState<string | null>(null);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
 
   const loadNotifications = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -94,6 +99,23 @@ export default function NotificationScreen() {
         return;
       }
       setStudentId(session.userId);
+      const permission = await Notifications.getPermissionsAsync();
+      let registered = false;
+      if (permission.status === 'granted') {
+        try {
+          registered = await isPushNotificationsRegistered(session.userId);
+        } catch (pushError) {
+          // Push setup is optional: keep the in-app notification center usable
+          // if its migration has not been applied or token lookup is offline.
+          console.warn('Could not check this device push registration.', pushError);
+        }
+      }
+      setPushEnabled(registered);
+      if (registered) {
+        void registerPushNotifications(session.userId, false).catch((pushError) => {
+          console.warn('Could not refresh this device push token.', pushError);
+        });
+      }
 
       const now = new Date();
       const since = new Date(now.getTime() - NOTICE_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
@@ -281,6 +303,28 @@ export default function NotificationScreen() {
     catch (storageError) { console.warn('Could not save deleted notification.', storageError); }
   };
 
+  const updatePushPreference = async () => {
+    if (!studentId || pushBusy) return;
+    setPushBusy(true);
+    try {
+      if (pushEnabled) {
+        await unregisterPushNotifications(studentId);
+        setPushEnabled(false);
+      } else {
+        const result = await registerPushNotifications(studentId, true);
+        setPushEnabled(result === 'enabled');
+        if (result === 'permission-denied') {
+          Alert.alert('Notifications are off', 'Allow notifications for NotifiED in your phone settings to receive campus alerts.');
+        }
+      }
+    } catch (pushError) {
+      console.warn('Could not update push notification settings.', pushError);
+      Alert.alert('Could not update notifications', 'Please check your connection and try again.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   const openNotice = async (notice: Notice) => {
     await markRead(notice.id);
     if (notice.eventId) navigation.navigate('Dashboard', { screen: 'Events', params: { eventId: notice.eventId } });
@@ -299,6 +343,22 @@ export default function NotificationScreen() {
             <TouchableOpacity onPress={() => navigation.goBack()} style={styles.closeButton} accessibilityRole="button">
               <Text style={styles.closeText}>Back</Text>
             </TouchableOpacity>
+      </View>
+      <View style={styles.pushBanner}>
+        <View style={styles.pushCopy}>
+          <Text style={styles.pushTitle}>{pushEnabled ? 'Push alerts are on' : 'Get campus alerts'}</Text>
+          <Text style={styles.pushMessage}>{pushEnabled
+            ? 'This device can receive event and organization updates.'
+            : 'Receive alerts for new campus events, followed organizations, and upcoming registrations.'}</Text>
+        </View>
+        <TouchableOpacity
+          onPress={() => void updatePushPreference()}
+          disabled={!studentId || pushBusy}
+          style={[styles.pushButton, (!studentId || pushBusy) && styles.pushButtonDisabled]}
+          accessibilityRole="button"
+        >
+          <Text style={styles.pushButtonText}>{pushBusy ? 'Please wait' : pushEnabled ? 'Turn off' : 'Enable'}</Text>
+        </TouchableOpacity>
       </View>
       {notices.length > 0 ? (
             <View style={styles.actionsRow}>
@@ -362,6 +422,13 @@ const styles = StyleSheet.create({
   header: { minHeight: 68, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   headerTitle: { color: colors.text, fontSize: 21, fontWeight: '800' },
   headerSubtitle: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
+  pushBanner: { marginHorizontal: spacing.lg, marginTop: spacing.md, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.button, backgroundColor: colors.primaryTint },
+  pushCopy: { flex: 1, gap: 4 },
+  pushTitle: { color: colors.primary, fontSize: 13, fontWeight: '800' },
+  pushMessage: { color: colors.textMuted, fontSize: 11, lineHeight: 16 },
+  pushButton: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, backgroundColor: colors.primary, borderRadius: radius.pill },
+  pushButtonDisabled: { opacity: 0.55 },
+  pushButtonText: { color: colors.onPrimary, fontSize: 12, fontWeight: '800' },
   closeButton: { paddingVertical: spacing.sm, paddingLeft: spacing.md },
   closeText: { color: colors.primary, fontSize: 14, fontWeight: '700' },
   actionsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm },

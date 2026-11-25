@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "536546082291",
+    "project_id": "notified-mobile-push",
+    "storage_bucket": "notified-mobile-push.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:536546082291:android:3a5281ea10dd9690df2686",
+        "android_client_info": {
+          "package_name": "com.catenkosteam.notifiedapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD2UcZ5d65VWNZ-_CcBNZkGZe0yC9XDH4w"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -12,9 +12,33 @@ import { studentProfileExists } from './utils/auth';
 import { supabase } from './utils/supabase';
 import { colors } from './theme';
 import ScreenSkeleton from './components/ScreenSkeleton';
+import * as Notifications from 'expo-notifications';
 
 const Stack = createNativeStackNavigator();
 const navigationRef = createNavigationContainerRef();
+let pendingNotificationResponse: Notifications.NotificationResponse | null = null;
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+function openNotificationDestination(response: Notifications.NotificationResponse) {
+  if (!navigationRef.isReady()) return false;
+  const data = response.notification.request.content.data as { eventId?: string; organizationId?: string };
+  if (data.eventId) {
+    navigationRef.navigate('Dashboard' as never, { screen: 'Events', params: { eventId: data.eventId } } as never);
+  } else if (data.organizationId) {
+    navigationRef.navigate('Dashboard' as never, { screen: 'Organizations', params: { organizationId: data.organizationId } } as never);
+  } else {
+    navigationRef.navigate('Notifications' as never);
+  }
+  return true;
+}
 
 // Campus Blue for the navigation shell (screen backgrounds, tab bar, borders).
 const navTheme = {
@@ -31,6 +55,7 @@ const navTheme = {
 
 export default function App() {
   const [initialRoute, setInitialRoute] = useState<string | null>(null);
+  const handledNotificationId = useRef<string | null>(null);
 
   // Decide the first screen from the saved Supabase session.
   useEffect(() => {
@@ -69,6 +94,34 @@ export default function App() {
     return () => data.subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      const requestId = response.notification.request.identifier;
+      if (handledNotificationId.current === requestId) return;
+      pendingNotificationResponse = response;
+      if (!openNotificationDestination(response)) return;
+      handledNotificationId.current = requestId;
+      pendingNotificationResponse = null;
+      void Notifications.clearLastNotificationResponseAsync();
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const handleInitialNotification = async () => {
+    const response = pendingNotificationResponse ?? await Notifications.getLastNotificationResponseAsync();
+    if (!response) return;
+    const requestId = response.notification.request.identifier;
+    if (handledNotificationId.current === requestId) {
+      pendingNotificationResponse = null;
+      await Notifications.clearLastNotificationResponseAsync();
+      return;
+    }
+    if (!openNotificationDestination(response)) return;
+    handledNotificationId.current = requestId;
+    pendingNotificationResponse = null;
+    await Notifications.clearLastNotificationResponseAsync();
+  };
+
   if (!initialRoute) {
     return (
       <SafeAreaProvider><ScreenSkeleton variant="app" /></SafeAreaProvider>
@@ -77,7 +130,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <NavigationContainer ref={navigationRef} theme={navTheme}>
+      <NavigationContainer ref={navigationRef} theme={navTheme} onReady={() => { void handleInitialNotification(); }}>
         <Stack.Navigator screenOptions={{ headerShown: false }} initialRouteName={initialRoute}>
           <Stack.Screen name="Login" component={LoginScreen} />
           <Stack.Screen name="Dashboard" component={MainTabs} />
