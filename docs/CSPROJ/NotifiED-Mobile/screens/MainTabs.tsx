@@ -78,12 +78,13 @@ function TabIcon({ name, focused }: { name: IconName; focused: boolean }) {
 
 export default function MainTabs() {
   const isFocused = useIsFocused();
+  const insets = useSafeAreaInsets();
   return (
     <View style={{ flex: 1 }}>
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.divider, borderTopWidth: 1, height: 68, paddingTop: 7, paddingBottom: 7, elevation: 10, shadowColor: colors.primaryDeep, shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: -4 } },
+        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.divider, borderTopWidth: 1, height: 68 + insets.bottom, paddingTop: 7, paddingBottom: Math.max(7, insets.bottom), elevation: 10, shadowColor: colors.primaryDeep, shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: -4 } },
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: { fontSize: 10, fontWeight: '700', marginTop: 2 },

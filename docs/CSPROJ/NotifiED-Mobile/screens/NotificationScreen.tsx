@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,6 +15,7 @@ import { getSession } from '../utils/auth';
 import { supabase } from '../utils/supabase';
 import { colors, radius, shadow, spacing } from '../theme';
 import Icon from '../components/Icon';
+import ScreenSkeleton from '../components/ScreenSkeleton';
 
 type NoticeKind = 'event' | 'followed-event' | 'organization' | 'organization-update' | 'event-reminder' | 'registration-deadline';
 type Notice = {
@@ -72,7 +72,7 @@ function notificationIcon(kind: NoticeKind) {
 
 export default function NotificationScreen() {
   const navigation = useNavigation<any>();
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -287,6 +287,8 @@ export default function NotificationScreen() {
     else if (notice.organizationId) navigation.navigate('Dashboard', { screen: 'Organizations', params: { organizationId: notice.organizationId } });
   };
 
+  if (loading && notices.length === 0) return <ScreenSkeleton variant="notifications" />;
+
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
       <View style={styles.header}>
@@ -308,7 +310,6 @@ export default function NotificationScreen() {
             contentContainerStyle={styles.listContent}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void loadNotifications(true)} tintColor={colors.primary} />}
       >
-            {loading && notices.length === 0 ? <ActivityIndicator size="large" color={colors.primary} style={styles.loader} /> : null}
             {error ? (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyTitle}>Can’t load notifications</Text>

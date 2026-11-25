@@ -21,6 +21,7 @@ import { supabase } from '../utils/supabase';
 import { readPersistentCache, writePersistentCache } from '../utils/persistentCache';
 import { colors, radius, shadow, spacing } from '../theme';
 import Icon from '../components/Icon';
+import ScreenSkeleton from '../components/ScreenSkeleton';
 
 type Relation<T> = T | T[] | null;
 type EventOrganization = { organization_id: string; organization_role: string | null; is_primary: boolean; organization: Relation<{ name: string }> };
@@ -461,7 +462,7 @@ export default function EventsScreen() {
     </View>;
   }
 
-  if (loading) return <SafeAreaView style={styles.centered} edges={['top']}><ActivityIndicator size="large" color={colors.primary} /><Text style={styles.loadingText}>Loading campus events…</Text></SafeAreaView>;
+  if (loading) return <ScreenSkeleton variant="feed" />;
 
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>

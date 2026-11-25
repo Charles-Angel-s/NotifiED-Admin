@@ -15,6 +15,7 @@ import { fetchSchoolsAndPrograms, yearLevelOptionsFor, type Program, type School
 import { supabase } from '../utils/supabase';
 import { colors, radius, shadow, spacing } from '../theme';
 import Icon from '../components/Icon';
+import ScreenSkeleton from '../components/ScreenSkeleton';
 
 type StudentRow = {
   id: string;
@@ -131,11 +132,7 @@ export default function ProfileScreen({ navigation }: any) {
   };
 
   if (loading) {
-    return (
-      <SafeAreaView style={[styles.container, styles.centered]} edges={['top']}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </SafeAreaView>
-    );
+    return <ScreenSkeleton variant="profile" />;
   }
 
   if (!student) {

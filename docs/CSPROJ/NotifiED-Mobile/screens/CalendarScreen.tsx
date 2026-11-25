@@ -19,6 +19,7 @@ import { readPersistentCache, writePersistentCache } from '../utils/persistentCa
 import { colors, radius, shadow, spacing } from '../theme';
 import Icon from '../components/Icon';
 import NotificationBell from '../components/NotificationBell';
+import ScreenSkeleton from '../components/ScreenSkeleton';
 import {
   CalEvent,
   dayKey,
@@ -304,6 +305,9 @@ export default function CalendarScreen() {
     const date = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + index);
     return dayKey(date.getFullYear(), date.getMonth(), date.getDate());
   });
+  if (loading && events.length === 0 && campusEvents.length === 0 && upcomingCampusEvents.length === 0) {
+    return <ScreenSkeleton variant="calendar" />;
+  }
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll}>

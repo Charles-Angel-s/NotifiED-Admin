@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  ActivityIndicator,
   Alert,
   Image,
   Linking,
@@ -21,6 +20,7 @@ import { getSession } from '../utils/auth';
 import { readPersistentCache, writePersistentCache } from '../utils/persistentCache';
 import { colors, radius, shadow, spacing } from '../theme';
 import Icon from '../components/Icon';
+import ScreenSkeleton from '../components/ScreenSkeleton';
 
 type Organization = {
   id: string;
@@ -274,7 +274,7 @@ export default function OrganizationScreen() {
   };
 
   if (loading) {
-    return <SafeAreaView style={styles.centered} edges={['top']}><ActivityIndicator size="large" color={colors.primary} /><Text style={styles.loadingText}>Loading organizations…</Text></SafeAreaView>;
+    return <ScreenSkeleton variant="directory" />;
   }
 
   return (

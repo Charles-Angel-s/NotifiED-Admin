@@ -1,6 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Image,
   Linking,
@@ -19,6 +18,7 @@ import { fetchMonthEvents } from '../utils/graph';
 import { CalEvent, formatTime } from '../utils/calendar';
 import { colors, radius, shadow, spacing, typography } from '../theme';
 import Icon from '../components/Icon';
+import ScreenSkeleton from '../components/ScreenSkeleton';
 import NotificationBell from '../components/NotificationBell';
 
 type Relation<T> = T | T[] | null;
@@ -192,12 +192,7 @@ export default function DashboardScreen() {
     }
   };
   if (loading) {
-    return (
-      <SafeAreaView style={styles.centered} edges={['top']}>
-        <ActivityIndicator size="large" color={colors.primary} />
-        <Text style={styles.loadingText}>Loading your campus dashboard…</Text>
-      </SafeAreaView>
-    );
+    return <ScreenSkeleton variant="dashboard" />;
   }
 
   return (

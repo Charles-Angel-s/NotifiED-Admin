@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { View, ActivityIndicator } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import LoginScreen from './screens/LoginScreen';
 import MainTabs from './screens/MainTabs';
@@ -12,6 +11,7 @@ import AIAssistantScreen from './screens/AIAssistantScreen';
 import { studentProfileExists } from './utils/auth';
 import { supabase } from './utils/supabase';
 import { colors } from './theme';
+import ScreenSkeleton from './components/ScreenSkeleton';
 
 const Stack = createNativeStackNavigator();
 const navigationRef = createNavigationContainerRef();
@@ -71,9 +71,7 @@ export default function App() {
 
   if (!initialRoute) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background }}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
+      <SafeAreaProvider><ScreenSkeleton variant="app" /></SafeAreaProvider>
     );
   }
 

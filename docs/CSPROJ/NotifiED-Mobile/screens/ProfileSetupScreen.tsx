@@ -17,6 +17,7 @@ import { TextField } from '../components/FormFields';
 import { FadeInUp, PressableScale } from '../components/motion';
 import { colors, radius, shadow, spacing } from '../theme';
 import Icon from '../components/Icon';
+import ScreenSkeleton from '../components/ScreenSkeleton';
 
 const STEP_LABELS = ['Your Information', 'Preferences', 'Done'];
 
@@ -309,13 +310,15 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
       ? 'Pick a few categories, then tap the organizations you want to hear from.'
       : `Welcome to NotifiED, ${firstName.trim() || 'student'}!`;
 
+  if (catalogState === 'loading') return <ScreenSkeleton variant="setup" />;
+
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar style="light" />
       <ScrollView
         ref={scrollRef}
         style={styles.flex}
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xxl }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -340,13 +343,6 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
 
         {/* Card */}
         <View style={styles.card}>
-          {catalogState === 'loading' && (
-            <View style={styles.stateBox}>
-              <ActivityIndicator color={colors.primary} />
-              <Text style={styles.stateText}>Loading schools and programs…</Text>
-            </View>
-          )}
-
           {catalogState === 'error' && (
             <View style={styles.stateBox}>
               <Icon name="search" size={32} color={colors.primary} />
