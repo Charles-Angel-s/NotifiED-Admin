@@ -7,18 +7,17 @@ import * as AuthSession from 'expo-auth-session';
 import { saveGraphToken, studentProfileExists } from '../utils/auth';
 import { supabase } from '../utils/supabase';
 import { colors, radius, shadow, spacing } from '../theme';
-import { CLIENT_ID, discovery, SCOPES } from '../utils/msConfig';
+import { CLIENT_ID, TENANT, discovery, SCOPES } from '../utils/msConfig';
 
 WebBrowser.maybeCompleteAuthSession();
 
-// TEMP for the demo: only the personal test accounts (notified.test.apc) are allowed.
-// Real APC accounts need school admin approval for calendar access. Restore the
-// '@student.apc.edu.ph' check once that is granted.
+// Only APC student accounts can sign in.
 function isAuthorizedStudent(email: string): boolean {
   return email.toLowerCase().endsWith("@student.apc.edu.ph");
 }
 
 export default function LoginScreen({ navigation }: any) {
+  const microsoftConfigReady = Boolean(CLIENT_ID && TENANT);
   const expoGoRedirectUri = AuthSession.makeRedirectUri();
   const redirectUri = expoGoRedirectUri.startsWith('exp://')
     ? expoGoRedirectUri
@@ -101,7 +100,15 @@ export default function LoginScreen({ navigation }: any) {
         });
       } catch (err: any) {
         console.error(err);
-        Alert.alert('Error', err?.message ?? 'Could not verify account. Please try again.');
+        const message = String(err?.message ?? 'Could not verify account. Please try again.');
+        if (message.toLowerCase().includes('unacceptable audience')) {
+          Alert.alert(
+            'Microsoft sign-in setup',
+            'The Microsoft app ID in Supabase Auth does not match the app that issued this sign-in token. Ask the Supabase project admin to update the Azure provider client ID and tenant, then try again.'
+          );
+        } else {
+          Alert.alert('Error', message);
+        }
       } finally {
         setBusy(false);
       }
@@ -125,8 +132,8 @@ export default function LoginScreen({ navigation }: any) {
         <Text style={styles.subheading}>Use your APC student account to continue.</Text>
 
         <TouchableOpacity
-          style={[styles.msButton, (busy || !request) && styles.msButtonDisabled]}
-          disabled={!request || busy}
+          style={[styles.msButton, (busy || !request || !microsoftConfigReady) && styles.msButtonDisabled]}
+          disabled={!request || busy || !microsoftConfigReady}
           onPress={() => promptAsync()}
         >
           {busy ? (
@@ -143,6 +150,12 @@ export default function LoginScreen({ navigation }: any) {
             </>
           )}
         </TouchableOpacity>
+
+        {!microsoftConfigReady && (
+          <Text style={styles.configError}>
+            Microsoft sign-in is not configured in this build. Add the Microsoft client ID and tenant ID to this build’s environment, then rebuild the app.
+          </Text>
+        )}
 
         <Text style={styles.terms}>By continuing, you agree to our Terms and Privacy Policy.</Text>
       </View>
@@ -184,6 +197,7 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
   },
   msButtonDisabled: { opacity: 0.6 },
+  configError: { color: colors.danger, fontSize: 13, lineHeight: 19, marginTop: spacing.md },
   msIcon: { width: 20, height: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 2, marginRight: 10 },
   msTile: { width: 9, height: 9 },
   msButtonText: { color: colors.onPrimary, fontSize: 15, fontWeight: '700' },

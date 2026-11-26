@@ -6,7 +6,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../utils/supabase';
-import { markProfileCompleted } from '../utils/auth';
+import { clearSession, markProfileCompleted } from '../utils/auth';
 import {
   fetchOrganizations, fetchSchoolsAndPrograms, yearLevelOptionsFor,
   type Org, type Program, type School,
@@ -301,6 +301,25 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
 
   const goHome = () => navigation.reset({ index: 0, routes: [{ name: 'Dashboard' }] });
 
+  const handleTemporarySignOut = () => {
+    Alert.alert('Sign out?', 'You can sign in again with your Microsoft account.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign out',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await clearSession();
+            navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+          } catch (error) {
+            console.error('Could not sign out:', error);
+            Alert.alert('Sign out failed', 'Please try again.');
+          }
+        },
+      },
+    ]);
+  };
+
   const heading =
     step === 1 ? "Let's set up your profile!" : step === 2 ? 'What are you into?' : "You're all set!";
   const subheading =
@@ -445,6 +464,14 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
           )}
         </View>
 
+        <PressableScale
+          disabled={saving}
+          onPress={handleTemporarySignOut}
+          style={[styles.temporarySignOutButton, saving && styles.buttonDisabled]}
+        >
+          <Text style={styles.temporarySignOutText}>Temporary sign out</Text>
+        </PressableScale>
+
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -532,6 +559,8 @@ const styles = StyleSheet.create({
   buttonDisabled: { opacity: 0.45 },
   backButton: { alignItems: 'center', paddingVertical: spacing.md, marginTop: spacing.xs },
   backText: { color: colors.textMuted, fontSize: 14, fontWeight: '600' },
+  temporarySignOutButton: { alignSelf: 'center', paddingVertical: spacing.lg, paddingHorizontal: spacing.xl, marginTop: spacing.sm },
+  temporarySignOutText: { color: colors.textMuted, fontSize: 14, fontWeight: '700' },
   retryButton: { alignSelf: 'stretch', marginTop: spacing.lg },
 
   stateBox: { alignItems: 'center', paddingVertical: spacing.xl },

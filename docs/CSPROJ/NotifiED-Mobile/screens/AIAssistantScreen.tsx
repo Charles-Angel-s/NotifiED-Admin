@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  Alert,
   ActivityIndicator,
   Animated,
   Easing,
@@ -23,6 +25,8 @@ import Icon from '../components/Icon';
 
 type AssistantAction = { type: 'open_event_registration'; eventId: string; eventTitle: string };
 type Message = { id: string; role: 'user' | 'assistant'; content: string; action?: AssistantAction };
+const CHAT_HISTORY_PREFIX = 'notified:ramsey-history:v1:';
+const MAX_SAVED_MESSAGES = 50;
 
 const STARTERS = [
   'What events are happening today?',
@@ -54,6 +58,54 @@ export default function AIAssistantScreen() {
   }]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [historyKey, setHistoryKey] = useState<string | null>(null);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    async function restoreConversation() {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return;
+        const key = `${CHAT_HISTORY_PREFIX}${user.id}`;
+        const saved = await AsyncStorage.getItem(key);
+        let restored: Message[] = [];
+        if (saved) {
+          const parsed: unknown = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            restored = parsed
+              .filter((item): item is Message => Boolean(item)
+                && typeof item === 'object'
+                && ((item as Message).role === 'user' || (item as Message).role === 'assistant')
+                && typeof (item as Message).content === 'string')
+              .slice(-MAX_SAVED_MESSAGES)
+              .map((item, index) => ({ id: `history-${index}`, role: item.role, content: item.content }));
+          }
+        }
+        if (active) {
+          setHistoryKey(key);
+          setMessages((current) => [current[0], ...restored]);
+        }
+      } catch (error) {
+        console.warn('Could not restore Ramsey conversation', error);
+      } finally {
+        if (active) setHistoryLoaded(true);
+      }
+    }
+    void restoreConversation();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!historyLoaded || !historyKey) return;
+    const saved = messages
+      .filter((message) => message.id !== 'welcome')
+      .slice(-MAX_SAVED_MESSAGES)
+      .map(({ role, content }) => ({ role, content }));
+    void AsyncStorage.setItem(historyKey, JSON.stringify(saved)).catch((error) => {
+      console.warn('Could not save Ramsey conversation', error);
+    });
+  }, [historyKey, historyLoaded, messages]);
 
   useEffect(() => {
     const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
@@ -62,7 +114,7 @@ export default function AIAssistantScreen() {
 
   async function sendMessage(value = draft) {
     const text = value.trim();
-    if (!text || sending) return;
+    if (!text || sending || !historyLoaded) return;
 
     const userMessage: Message = { id: `${Date.now()}-user`, role: 'user', content: text };
     const conversation = [...messages, userMessage];
@@ -73,7 +125,7 @@ export default function AIAssistantScreen() {
     try {
       const { data, error } = await supabase.functions.invoke('ai-event-assistant', {
         body: {
-          messages: conversation.slice(-8).map(({ role, content }) => ({ role, content })),
+          messages: conversation.slice(-12).map(({ role, content }) => ({ role, content })),
         },
       });
       if (error) throw error;
@@ -100,6 +152,13 @@ export default function AIAssistantScreen() {
     } finally {
       setSending(false);
     }
+  }
+
+  function clearConversation() {
+    Alert.alert('Clear conversation?', 'Ramsey’s saved chat on this device will be deleted.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear', style: 'destructive', onPress: () => setMessages((current) => [current[0]]) },
+    ]);
   }
 
   function openRegistration(action: AssistantAction) {
@@ -140,6 +199,9 @@ export default function AIAssistantScreen() {
               <Text style={styles.headerTitle}>Ramsey</Text>
               <Text style={styles.headerSubtitle}>Campus events · AI support</Text>
             </View>
+            <TouchableOpacity onPress={clearConversation} style={styles.headerIconButton} accessibilityRole="button" accessibilityLabel="Clear conversation">
+              <Text style={styles.clearGlyph}>↻</Text>
+            </TouchableOpacity>
             <TouchableOpacity onPress={toggleExpanded} style={styles.headerIconButton} accessibilityRole="button" accessibilityLabel={expanded ? 'Return to popup size' : 'Expand to full screen'}>
               <ExpandIcon expanded={expanded} />
             </TouchableOpacity>
@@ -154,7 +216,7 @@ export default function AIAssistantScreen() {
           contentContainerStyle={styles.messages}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.disclaimer}>Answers use approved event information. Check official event details before making plans.</Text>
+          <Text style={styles.disclaimer}>Ramsey uses your school, program, year level, and recent chat to personalize replies. Chat history stays on this device; recent messages are sent to the AI service for responses. Check official event details before making plans.</Text>
           {messages.map((message) => (
             <View key={message.id} style={[styles.messageRow, message.role === 'user' && styles.userRow]}>
               <View style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>
@@ -196,7 +258,7 @@ export default function AIAssistantScreen() {
             style={styles.input}
             multiline
             maxLength={1000}
-            editable={!sending}
+            editable={!sending && historyLoaded}
             onSubmitEditing={() => void sendMessage()}
             accessibilityLabel="Message the NotifiED assistant"
           />
@@ -236,6 +298,7 @@ const styles = StyleSheet.create({
   header: { minHeight: 58, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.primary, borderBottomWidth: 1, borderBottomColor: colors.primaryDeep },
   headerIconButton: { width: 38, height: 42, marginLeft: 3, alignItems: 'center', justifyContent: 'center' },
   closeGlyph: { color: colors.onPrimary, fontSize: 29, lineHeight: 34, fontWeight: '400' },
+  clearGlyph: { color: colors.onPrimary, fontSize: 23, lineHeight: 28, fontWeight: '500' },
   floatingClose: { position: 'absolute', right: 18, width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, elevation: 10, shadowColor: colors.primaryDeep, shadowOpacity: 0.22, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
   floatingCloseGlyph: { color: colors.onPrimary, fontSize: 31, lineHeight: 36, fontWeight: '400' },
   headerAvatar: { width: 36, height: 36, marginRight: spacing.sm, borderRadius: 18, backgroundColor: colors.surface, borderColor: colors.accent, borderWidth: 1.5 },

@@ -1,6 +1,7 @@
-// Shared Microsoft sign-in settings, used by LoginScreen (sign in) and graph.ts (token refresh).
-export const CLIENT_ID = 'c1f5d99a-7fa1-41f7-9a5a-a754dc23410f';
-export const TENANT = 'common';
+// Public native-app settings; used by LoginScreen and graph.ts.
+// Do not put a Microsoft client secret in the mobile app or its EXPO_PUBLIC env.
+export const CLIENT_ID = process.env.EXPO_PUBLIC_MICROSOFT_CLIENT_ID ?? '';
+export const TENANT = process.env.EXPO_PUBLIC_MICROSOFT_TENANT_ID ?? '';
 
 export const discovery = {
   authorizationEndpoint: `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/authorize`,
