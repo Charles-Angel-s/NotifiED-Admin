@@ -374,12 +374,6 @@ export default function OrganizationScreen() {
             <DetailSection title="About">{selectedOrganization.description || 'No description provided.'}</DetailSection>
             <DetailSection title="Goals">{selectedOrganization.goals || 'No goals listed.'}</DetailSection>
 
-            <Text style={styles.sectionTitle}>AI highlight</Text>
-            <Text style={styles.muted}>AI highlights are optional and are not available right now.</Text>
-            <TouchableOpacity style={styles.aiButton} onPress={() => Alert.alert('AI highlight unavailable', 'The AI highlight service is not configured yet. You can still browse the organization profile.') }>
-              <Text style={styles.aiButtonText}>Try AI highlight</Text>
-            </TouchableOpacity>
-
             <Text style={styles.sectionTitle}>Contacts</Text>
             {selectedContacts.length ? selectedContacts.map((contact) => <View key={contact.id} style={styles.detailRow}>
               {contact.name ? <Text style={styles.detailRowTitle}>{contact.name}</Text> : null}
@@ -493,6 +487,4 @@ const styles = StyleSheet.create({
   officerRow: { paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
   eventCard: { backgroundColor: colors.primaryTint, borderColor: colors.primaryTint, borderWidth: 1, borderRadius: radius.button, padding: spacing.md, marginTop: spacing.sm },
   eventTitle: { color: colors.text, fontSize: 15, fontWeight: '800', marginBottom: spacing.xs },
-  aiButton: { alignSelf: 'flex-start', marginTop: spacing.sm, borderColor: colors.border, borderWidth: 1, borderRadius: radius.pill, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
-  aiButtonText: { color: colors.primary, fontWeight: '700', fontSize: 13 },
 });
