@@ -6,17 +6,29 @@
   "build": {
     "development": {
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_MICROSOFT_CLIENT_ID": "0e1142b8-1825-4226-8b46-587b981746da",
+        "EXPO_PUBLIC_MICROSOFT_TENANT_ID": "aeb745e6-8166-4f8f-9233-179e8109c49e"
+      }
     },
     "preview": {
       "distribution": "internal",
       "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_MICROSOFT_CLIENT_ID": "0e1142b8-1825-4226-8b46-587b981746da",
+        "EXPO_PUBLIC_MICROSOFT_TENANT_ID": "aeb745e6-8166-4f8f-9233-179e8109c49e"
+      },
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_MICROSOFT_CLIENT_ID": "0e1142b8-1825-4226-8b46-587b981746da",
+        "EXPO_PUBLIC_MICROSOFT_TENANT_ID": "aeb745e6-8166-4f8f-9233-179e8109c49e"
+      }
     }
   },
   "submit": {

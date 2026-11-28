@@ -30,8 +30,16 @@ export async function signOutEverywhere() {
       console.warn('Could not unregister this device for push notifications.', error);
     });
   }
-  await supabase.auth.signOut();
-  await SecureStore.deleteItemAsync(GRAPH_KEY);
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    // Keep the local Graph token and let the caller remain on the current
+    // screen so it can report that sign-out did not complete.
+    throw error;
+  }
+
+  await SecureStore.deleteItemAsync(GRAPH_KEY).catch((error) => {
+    console.warn('Could not remove the locally stored Microsoft Graph token.', error);
+  });
 }
 
 // True when this signed-in user has finished profile setup (a student row exists).

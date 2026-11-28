@@ -25,14 +25,28 @@ import Icon from '../components/Icon';
 
 type AssistantAction = { type: 'open_event_registration'; eventId: string; eventTitle: string };
 type Message = { id: string; role: 'user' | 'assistant'; content: string; action?: AssistantAction };
+
+function renderAssistantMessage(content: string) {
+  return content.split(/(\*\*[^*]+\*\*)/g).map((part, index) => {
+    const isBold = part.startsWith('**') && part.endsWith('**');
+    return isBold
+      ? <Text key={index} style={{ fontWeight: '800' }}>{part.slice(2, -2)}</Text>
+      : part;
+  });
+}
 const CHAT_HISTORY_PREFIX = 'notified:ramsey-history:v1:';
 const MAX_SAVED_MESSAGES = 50;
+
+function asksAboutNotifications(value: string) {
+  return /\b(notif|notification|notifications|notice|notices|alert|alerts|bell|inbox|unread)\b|\bwhat(?:'s| is) in my (?:notif|notification|alert)|\bmay (?:notif|notification|alert)|\bano (?:ang )?(?:notif|notification|alert)|\bnotifications? ko\b/i.test(value);
+}
 
 const STARTERS = [
   'What events are happening today?',
   'Where is the next campus event?',
   'Recommend an event for me',
   'Help me register for an event',
+  'What are in my notifications?',
 ];
 
 export default function AIAssistantScreen() {
@@ -54,7 +68,7 @@ export default function AIAssistantScreen() {
   const [messages, setMessages] = useState<Message[]>([{
     id: 'welcome',
     role: 'assistant',
-    content: 'Hi, I’m Ramsey! I can help you find approved campus events, check event details, or open an event registration form.',
+    content: 'Hi, I’m Ramsey! I can help you find approved campus events, check event details, summarize your in-app notifications, or open an event registration form.',
   }]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -126,6 +140,9 @@ export default function AIAssistantScreen() {
       const { data, error } = await supabase.functions.invoke('ai-event-assistant', {
         body: {
           messages: conversation.slice(-12).map(({ role, content }) => ({ role, content })),
+          // Ramsey fetches only this signed-in student's current notice summaries
+          // when the latest question is about notifications.
+          include_notifications: asksAboutNotifications(text),
         },
       });
       if (error) throw error;
@@ -216,11 +233,13 @@ export default function AIAssistantScreen() {
           contentContainerStyle={styles.messages}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.disclaimer}>Ramsey uses your school, program, year level, and recent chat to personalize replies. Chat history stays on this device; recent messages are sent to the AI service for responses. Check official event details before making plans.</Text>
+          <Text style={styles.disclaimer}>Ramsey uses your school, program, year level, and recent chat to personalize replies. Chat history stays on this device; recent messages are sent to the AI service. If you ask about notifications, summaries of your current in-app notices are also sent for that reply. Check official event details before making plans.</Text>
           {messages.map((message) => (
             <View key={message.id} style={[styles.messageRow, message.role === 'user' && styles.userRow]}>
               <View style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>
-                <Text style={[styles.messageText, message.role === 'user' && styles.userMessageText]}>{message.content}</Text>
+                <Text style={[styles.messageText, message.role === 'user' && styles.userMessageText]}>
+                  {message.role === 'assistant' ? renderAssistantMessage(message.content) : message.content}
+                </Text>
                 {message.action ? (
                   <Pressable style={styles.actionButton} onPress={() => openRegistration(message.action!)} accessibilityRole="button">
                     <Icon name="calendar" size={17} color={colors.primary} />
@@ -234,7 +253,7 @@ export default function AIAssistantScreen() {
             <View style={styles.messageRow}>
               <View style={[styles.bubble, styles.assistantBubble, styles.typing]}>
                 <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={styles.typingText}>Checking approved events…</Text>
+                <Text style={styles.typingText}>Thinking...</Text>
               </View>
             </View>
           ) : null}

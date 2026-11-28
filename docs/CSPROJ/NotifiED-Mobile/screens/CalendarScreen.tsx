@@ -43,6 +43,59 @@ type LoadError = { status?: number; message: string };
 type CalendarFilter = 'schedule' | 'campus' | 'all';
 type CalendarMode = 'week' | 'month';
 type CalendarItem = CalEvent & { source: 'schedule' | 'campus'; eventId?: string; posterUrl?: string | null };
+type ScheduleConflict = { campusEvent: CalendarItem; scheduleItem: CalendarItem; start: number; end: number };
+
+function findScheduleConflicts(events: CalendarItem[], dateKey: string): ScheduleConflict[] {
+  const getInterval = (event: CalendarItem) => {
+    if (event.startDate > dateKey || event.endDate < dateKey || event.isCancelled) return null;
+    const start = event.isAllDay || event.startDate < dateKey
+      ? 0
+      : Number(event.startTime.slice(0, 2)) * 60 + Number(event.startTime.slice(3, 5));
+    const end = event.isAllDay || event.endDate > dateKey
+      ? 24 * 60
+      : Number(event.endTime.slice(0, 2)) * 60 + Number(event.endTime.slice(3, 5));
+    return end > start ? { start, end } : null;
+  };
+
+  const campusEvents = events.filter((event) => event.source === 'campus');
+  const scheduleItems = events.filter((event) => event.source === 'schedule');
+  const conflicts: ScheduleConflict[] = [];
+  for (const campusEvent of campusEvents) {
+    const campusInterval = getInterval(campusEvent);
+    if (!campusInterval) continue;
+    for (const scheduleItem of scheduleItems) {
+      const scheduleInterval = getInterval(scheduleItem);
+      if (!scheduleInterval) continue;
+      const start = Math.max(campusInterval.start, scheduleInterval.start);
+      const end = Math.min(campusInterval.end, scheduleInterval.end);
+      if (start < end) conflicts.push({ campusEvent, scheduleItem, start, end });
+    }
+  }
+  return conflicts;
+}
+
+function ScheduleConflictNotice({ conflicts }: { conflicts: ScheduleConflict[] }) {
+  if (!conflicts.length) return null;
+  const shown = conflicts.slice(0, 2);
+  return (
+    <View style={styles.conflictNotice} accessibilityRole="alert">
+      <View style={styles.conflictIcon}><Text style={styles.conflictIconText}>!</Text></View>
+      <View style={styles.conflictCopy}>
+        <Text style={styles.conflictTitle}>
+          Schedule conflict{conflicts.length === 1 ? '' : 's'} detected
+        </Text>
+        {shown.map((conflict, index) => (
+          <Text key={`${conflict.campusEvent.id}-${conflict.scheduleItem.id}-${index}`} style={styles.conflictText}>
+            {conflict.campusEvent.subject} overlaps with {conflict.scheduleItem.subject} ({formatTime(`${String(Math.floor(conflict.start / 60) % 24).padStart(2, '0')}:${String(conflict.start % 60).padStart(2, '0')}`)}–{formatTime(`${String(Math.floor(conflict.end / 60) % 24).padStart(2, '0')}:${String(conflict.end % 60).padStart(2, '0')}`)})
+          </Text>
+        ))}
+        {conflicts.length > shown.length && (
+          <Text style={styles.conflictText}>And {conflicts.length - shown.length} more overlap{conflicts.length - shown.length === 1 ? '' : 's'}.</Text>
+        )}
+      </View>
+    </View>
+  );
+}
 
 function mapCampusEventRows(rows: any[] | null | undefined): CalendarItem[] {
   return (rows ?? []).map((row: any) => {
@@ -289,6 +342,11 @@ export default function CalendarScreen() {
 
   const activeKey = selected;
   const activeEvents = activeKey ? visibleByDay[activeKey] ?? [] : [];
+  const allCalendarEvents: CalendarItem[] = [
+    ...events.map((event) => ({ ...event, source: 'schedule' as const })),
+    ...campusEvents,
+  ];
+  const activeConflicts = findScheduleConflicts(allCalendarEvents, activeKey);
   const needsReconnect = error?.status === 401 || error?.status === 403;
 
   const statusText = loading
@@ -380,7 +438,18 @@ export default function CalendarScreen() {
                 <Text style={styles.primaryBtnText}>Try again</Text>
               </TouchableOpacity>
               {needsReconnect && (
-                <TouchableOpacity style={styles.linkBtn} onPress={() => signOutEverywhere()}>
+                <TouchableOpacity
+                  style={styles.linkBtn}
+                  onPress={async () => {
+                    try {
+                      await signOutEverywhere();
+                      navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+                    } catch (signOutError) {
+                      console.error('Could not end the NotifiED session:', signOutError);
+                      Alert.alert('Sign out failed', 'Your NotifiED session could not be ended. Please try again.');
+                    }
+                  }}
+                >
                   <Text style={styles.linkBtnText}>Sign out</Text>
                 </TouchableOpacity>
               )}
@@ -400,6 +469,8 @@ export default function CalendarScreen() {
             </TouchableOpacity>;
           })}
         </View>}
+
+        {mode === 'week' && <ScheduleConflictNotice conflicts={activeConflicts} />}
 
         {mode === 'week' && <View style={styles.dayColumns}>
           <View style={styles.timelineColumn}>
@@ -622,6 +693,12 @@ const styles = StyleSheet.create({
   detail: { paddingHorizontal: spacing.xl, paddingTop: spacing.xl },
   detailTitle: { color: colors.text, fontSize: 18, fontWeight: '700', marginBottom: spacing.sm },
   detailEmpty: { color: colors.textMuted, fontSize: 14 },
+  conflictNotice: { flexDirection: 'row', alignItems: 'flex-start', marginHorizontal: spacing.xl, marginBottom: spacing.md, padding: spacing.md, backgroundColor: colors.accentSoft, borderColor: colors.accent, borderWidth: 1, borderRadius: radius.button },
+  conflictIcon: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent, marginRight: spacing.sm, marginTop: 1 },
+  conflictIconText: { color: colors.onAccent, fontSize: 13, fontWeight: '900' },
+  conflictCopy: { flex: 1 },
+  conflictTitle: { color: colors.text, fontSize: 12, fontWeight: '800', marginBottom: 3 },
+  conflictText: { color: colors.text, fontSize: 11, lineHeight: 16, marginTop: 2 },
   detailRow: {
     backgroundColor: colors.surface,
     borderRadius: radius.card,
