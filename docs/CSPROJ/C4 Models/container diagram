@@ -1,0 +1,64 @@
+@startuml Container_NotifiED_Mobile
+
+title Container Diagram - NotifiED Mobile Application
+
+top to bottom direction
+
+skinparam backgroundColor white
+skinparam defaultTextAlignment center
+skinparam roundcorner 10
+skinparam shadowing false
+skinparam linetype polyline
+skinparam ranksep 50
+skinparam nodesep 35
+
+skinparam rectangle {
+  BorderColor #666666
+  FontColor white
+  FontSize 12
+}
+
+skinparam arrow {
+  Color #666666
+  FontColor #333333
+  FontSize 10
+}
+
+rectangle "Student\nA university student who uses NotifiED to discover\ncampus events and organizations, view a calendar,\naccess email, register for events, and manage a profile." as student #08427B
+
+package "NotifiED Mobile Application" {
+
+  rectangle "UI / Presentation Layer\nDashboard, Events, Registration,\nOrganizations, Calendar, Notifications,\nProfile, and AI assistant." as ui #1168BD
+
+  rectangle "Microsoft Access Handler\nManages Microsoft sign-in, securely stores\nthe token, requests calendar data, and\nopens the student's email app." as microsoftHandler #1168BD
+
+  rectangle "Campus Data and Assistant Client\nReads approved campus data; handles profiles,\nregistrations, saved events, follows, and\nAI assistant requests." as campusClient #1168BD
+
+  rectangle "Local State / Cache\nCaches selected campus events, organizations,\nand campus calendar data. Stores notification\nread and dismissed state." as localCache #1168BD
+
+  rectangle "Notification Handler\nDisplays in-app notices, registers the device\nfor push notifications, receives remote alerts,\nand handles notification taps." as notificationHandler #1168BD
+}
+
+rectangle "Microsoft Identity and 365 Services\nAuthenticates the student and provides\nMicrosoft Graph calendar access and email." as microsoft #999999
+
+rectangle "NotifiED Portal and Supabase\nOrganizers submit campus information and\nadmins approve it. Supabase stores and serves\napproved data and student activity." as campusBackend #999999
+
+student -down-> ui : Uses the mobile app
+
+ui -down-> microsoftHandler : Sign-in, calendar,\nand email actions
+microsoftHandler -down-> microsoft : OAuth 2.0 / Microsoft Graph
+
+ui -down-> campusClient : Campus data and\nAI assistant requests
+campusClient -down-> campusBackend : Supabase APIs / HTTPS
+
+campusClient -left-> localCache : Saves selected campus data
+localCache -up-> ui : Provides cached data\nwhen available
+
+ui -right-> notificationHandler : Opens and manages notices
+notificationHandler -left-> campusClient : Gets campus activity
+notificationHandler -down-> campusBackend : Registers device for push
+campusBackend -up-> notificationHandler : Sends push notifications
+
+
+
+@enduml
