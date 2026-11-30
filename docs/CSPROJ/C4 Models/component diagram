@@ -1,0 +1,139 @@
+@startuml Component_NotifiED_Mobile
+title Component Diagram - NotifiED Mobile Application
+
+left to right direction
+
+skinparam backgroundColor #FFFFFF
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+skinparam defaultTextAlignment center
+skinparam roundcorner 10
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 55
+skinparam ranksep 75
+skinparam ArrowColor #666666
+skinparam ArrowFontColor #333333
+skinparam ArrowFontSize 10
+
+skinparam component {
+  BorderColor #666666
+  FontColor #FFFFFF
+  FontSize 12
+}
+skinparam rectangle {
+  BorderColor #666666
+  FontColor #FFFFFF
+  FontSize 12
+}
+
+rectangle "Student\nUses NotifiED to find events,\norganizations, and campus information." as student #08427B
+
+package "NotifiED Mobile Application" #EAF2F8 {
+
+  component "Navigation Router\nOpens the app screens." as navigation #1168BD
+
+  package "Mobile Screens" {
+    together {
+      component "Dashboard Screen\nCampus overview and email shortcut." as dashboard #1168BD
+      component "Events Screen\nBrowse, scan QR, register,\nand view registrations." as events #1168BD
+      component "Organization Directory\nBrowse and follow organizations." as organizations #1168BD
+      component "Calendar Screen\nCampus and personal calendar." as calendar #1168BD
+    }
+
+    together {
+      component "Notifications Screen\nView and manage in-app notices." as notifications #1168BD
+      component "Profile and Setup Screens\nView and update student profile." as profile #1168BD
+      component "AI Assistant\nAsk about events and organizations." as assistant #1168BD
+    }
+  }
+
+  package "Shared Mobile Components" {
+    together {
+      component "Campus Data Client\nReads and updates campus data." as dataClient #1168BD
+      component "Authentication Client\nHandles Microsoft sign-in\nand the app session." as authClient #1168BD
+      component "Calendar Client\nRequests the student's\npersonal calendar." as calendarClient #1168BD
+    }
+
+    together {
+      component "QR Scanner\nUses the device camera." as qrScanner #1168BD
+      component "In-App Notification Handler\nCreates notices from campus activity." as notificationHandler #1168BD
+      component "Local Cache\nCaches campus data and notice state." as cache #1168BD
+    }
+
+    together {
+      component "AI Client\nSends student questions." as aiClient #1168BD
+      component "Email App Launcher\nOpens the student's email app." as emailLauncher #1168BD
+      component "Secure Token Storage\nStores the Microsoft token." as secureStorage #1168BD
+    }
+  }
+}
+
+package "NotifiED Backend" #888888 {
+  together {
+    component "Supabase Auth\nMaintains the NotifiED session." as supabaseAuth #888888
+    component "Supabase Database and Storage\nProvides approved campus\ninformation and files." as supabaseData #888888
+  }
+
+  component "AI Event Assistant\nSupabase Edge Function\nProcesses assistant requests." as aiFunction #888888
+}
+
+package "External Services" #888888 {
+  together {
+    component "Microsoft Entra ID\nAuthenticates the student." as entra #888888
+    component "Microsoft Graph\nProvides personal calendar events." as graph #888888
+  }
+
+  together {
+    component "Microsoft Outlook App\nExternal student email." as outlook #888888
+    component "DeepSeek via OpenRouter\nGenerates AI responses." as aiProvider #888888
+  }
+}
+
+' App entry and screen navigation
+student --> navigation : Uses the app
+
+navigation -down-> dashboard
+navigation -down-> events
+navigation -down-> organizations
+navigation -down-> calendar
+navigation -down-> notifications
+navigation -down-> profile
+navigation -down-> assistant
+
+' Screens use shared mobile components
+dashboard --> dataClient : Loads campus overview
+dashboard --> emailLauncher : Opens email
+
+events --> dataClient : Events and registrations
+events --> qrScanner : Scans event QR
+events --> cache : Saves event data
+
+organizations --> dataClient : Directory and follows
+profile --> dataClient : Reads and updates profile
+
+notifications --> notificationHandler : Displays notices
+notificationHandler --> dataClient : Reads campus activity
+notificationHandler --> cache : Saves notice state
+
+calendar --> dataClient : Loads campus events
+calendar --> calendarClient : Requests personal calendar
+
+assistant --> aiClient : Sends question
+aiClient --> aiFunction : HTTPS request
+
+' Mobile components connect to backend
+dataClient --> supabaseAuth : Uses student session
+dataClient --> supabaseData : Reads and updates campus data
+authClient --> supabaseAuth : Establishes app session
+aiFunction --> supabaseData : Reads approved event data
+aiFunction --> aiProvider : Generates response
+
+' Mobile components connect to external services
+authClient --> entra : Student sign-in
+authClient --> secureStorage : Stores Microsoft token
+calendarClient --> secureStorage : Reads Microsoft token
+calendarClient --> graph : Requests personal calendar
+emailLauncher --> outlook : Opens external email app
+
+@enduml
