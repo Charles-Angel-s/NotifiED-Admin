@@ -1,0 +1,38 @@
+@startuml System_Context_Diagram_NotifiED
+
+title System Context Diagram - NotifiED Mobile Application
+
+skinparam backgroundColor white
+skinparam defaultTextAlignment center
+skinparam roundcorner 10
+skinparam shadowing false
+skinparam ranksep 50
+skinparam nodesep 50
+
+skinparam rectangle {
+  BorderColor #666666
+  FontColor white
+  FontSize 12
+}
+
+skinparam arrow {
+  Color #666666
+  FontColor #333333
+  FontSize 10
+}
+
+rectangle "Student\nA university student who uses NotifiED to discover\ncampus events and organizations, view a calendar,\naccess email, register for events, and manage a profile." as student #08427B
+
+rectangle "NotifiED Mobile Application\nReact Native app for event discovery and registration,\norganization browsing, calendar viewing, email access,\nprofile management, in-app notifications, and optional\nAI assistance for campus event questions.\n(Team 2 - our system)" as mobileApp #1168BD
+
+rectangle "Microsoft Identity and 365 Services\nAuthenticates the student with their institutional account\nand issues authorization tokens. The app uses the student's\ntoken on-device to access their calendar and open email." as microsoft #999999
+
+rectangle "NotifiED Portal and Supabase\nOrganizers submit event and organization information.\nAdmins review and approve it before publication. Supabase\nstores approved campus data, student profiles, registrations,\nsaved events, followed organizations, and notifications.\n(Team 1 - admin portal; Supabase - shared backend)" as campusServices #999999
+
+student -down-> mobileApp : "Signs in and uses the app"
+mobileApp -right-> microsoft : "Authenticates with Microsoft and accesses\nthe student's calendar using their token\n[OAuth 2.0 / Microsoft APIs]"
+mobileApp -down-> campusServices : "Reads approved campus data and updates\nprofiles, registrations, saves, follows,\nand in-app notifications\n[HTTPS / Supabase APIs]"
+
+
+
+@enduml
