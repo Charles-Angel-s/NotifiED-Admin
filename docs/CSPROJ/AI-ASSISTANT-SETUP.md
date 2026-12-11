@@ -9,18 +9,18 @@ Ramsey can answer questions about approved campus events and help find events. I
 The OpenRouter key pasted into chat should be revoked and replaced because it has been exposed. Create a replacement key and set a spending limit in OpenRouter. Add the replacement to Supabase Edge Function secrets only:
 
 ```powershell
-npx supabase@latest secrets set OPENROUTER_API_KEY="YOUR_ROTATED_KEY" OPENROUTER_MODEL="deepseek/deepseek-v4.1-flash-1017" --project-ref YOUR_PROJECT_REF
+npx supabase@latest secrets set OPENROUTER_API_KEY="YOUR_ROTATED_KEY" OPENROUTER_MODEL="deepseek/deepseek-v4.1-flash-1017" --remote=YOUR_PROJECT_REF
 ```
 
 Do not add the OpenRouter key to the Expo app's `.env`, the APK, or source control. The app does not need the key.
 
 ## Deploy the function
 
-In PowerShell, go to the folder containing this project's `config.toml`, then deploy:
+In PowerShell, go to `docs/CSPROJ` and deploy to the dedicated mobile project:
 
 ```powershell
-cd docs/CSPROJ/supabase
-npx supabase@latest functions deploy ai-event-assistant --project-ref YOUR_PROJECT_REF
+cd docs/CSPROJ
+npx supabase@latest functions deploy ai-event-assistant --remote=YOUR_PROJECT_REF
 ```
 
 If the CLI prompts you to authenticate, run `npx supabase@latest login` and follow its browser prompt, then repeat the deploy command. The function is configured to require a valid Supabase user JWT.

@@ -35,11 +35,32 @@ export interface DemoEventDetails {
   registrationQuestions?: DemoRegistrationQuestion[]
 }
 
+const eventTimeZone = 'Asia/Manila'
+const eventInputFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: eventTimeZone,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+function parseEventDateTime(value: string) {
+  // The form's datetime-local fields contain Manila wall times without an offset.
+  return new Date(`${value}+08:00`)
+}
+
+function formatEventDateTime(value: string) {
+  return new Date(value).toLocaleString(undefined, { timeZone: eventTimeZone })
+}
+
 function toDateTimeLocal(value?: string) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+  const parts = Object.fromEntries(eventInputFormatter.formatToParts(date).map(({ type, value }) => [type, value]))
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
 }
 export interface DemoOrganizationOfficer {
   name: string
@@ -325,7 +346,7 @@ function SubmissionCard({
             <div className="event-details-summary">
               <span><strong>Type</strong>{submission.eventDetails.eventType === 'organization' ? 'Organization' : 'General'}</span>
               <span><strong>Venue</strong>{submission.eventDetails.venue}</span>
-              <span><strong>Date</strong>{new Date(submission.eventDetails.startDateTime).toLocaleString()}</span>
+              <span><strong>Start (Manila time)</strong>{formatEventDateTime(submission.eventDetails.startDateTime)}</span>
               <span><strong>Contact</strong>{submission.eventDetails.contactName} · {submission.eventDetails.contactEmail}</span>
               <span><strong>Registration</strong>{submission.eventDetails.registrationRequired ? 'Required' : 'Not required'}</span>
               <span><strong>Audience</strong>{submission.eventDetails.eligiblePrograms.length || submission.eventDetails.eligibleYearLevels.length ? 'Selected programs / year levels' : 'Open to all APC students'}{submission.eventDetails.openToOutsiders ? ' + outsiders welcome' : ''}</span>
@@ -337,9 +358,9 @@ function SubmissionCard({
                 <div><dt>{submission.eventDetails.eventType === 'general' ? 'Host name' : 'Hosting organization(s)'}</dt><dd>{submission.eventDetails.eventType === 'general' ? submission.organization : submission.eventDetails.organizations.join(', ') || 'Not specified'}</dd></div>
                 <div><dt>Partner organization(s)</dt><dd>{submission.eventDetails.partnerOrganizations.join(', ') || 'None listed'}</dd></div>
                 <div><dt>Venue details</dt><dd>{submission.eventDetails.venueDetails || 'Not specified'}</dd></div>
-                <div><dt>End time</dt><dd>{new Date(submission.eventDetails.endDateTime).toLocaleString()}</dd></div>
+                <div><dt>End time (Manila time)</dt><dd>{formatEventDateTime(submission.eventDetails.endDateTime)}</dd></div>
                 <div><dt>Capacity</dt><dd>{submission.eventDetails.capacity || 'Unlimited'}</dd></div>
-                <div><dt>Registration deadline</dt><dd>{submission.eventDetails.registrationDeadline ? new Date(submission.eventDetails.registrationDeadline).toLocaleString() : 'Not specified'}</dd></div>
+                <div><dt>Registration deadline (Manila time)</dt><dd>{submission.eventDetails.registrationDeadline ? formatEventDateTime(submission.eventDetails.registrationDeadline) : 'Not specified'}</dd></div>
                 <div><dt>Programs</dt><dd>{submission.eventDetails.eligiblePrograms.length ? submission.eventDetails.eligiblePrograms.join(', ') : 'All programs'}</dd></div>
                 <div><dt>Year levels</dt><dd>{submission.eventDetails.eligibleYearLevels.length ? submission.eventDetails.eligibleYearLevels.join(', ') : 'All year levels'}</dd></div>
                 <div><dt>Outsiders</dt><dd>{submission.eventDetails.openToOutsiders ? 'Welcome' : 'Not included'}</dd></div>
@@ -660,9 +681,9 @@ function NewSubmissionDialog({
     setIsSubmitting(true)
     try {
     if (kind === 'Event') {
-      const start = new Date(startDateTime)
-      const end = new Date(endDateTime)
-      const deadline = registrationRequired && registrationDeadline ? new Date(registrationDeadline) : null
+      const start = parseEventDateTime(startDateTime)
+      const end = parseEventDateTime(endDateTime)
+      const deadline = registrationRequired && registrationDeadline ? parseEventDateTime(registrationDeadline) : null
       if (end <= start) {
         setFormError('The event end time must be after the start time.')
         return
@@ -706,12 +727,12 @@ function NewSubmissionDialog({
         eventType,
         venue,
         venueDetails: venueDetails.trim(),
-        startDateTime,
-        endDateTime,
+        startDateTime: start.toISOString(),
+        endDateTime: end.toISOString(),
         category,
         capacity,
         registrationRequired,
-        registrationDeadline: registrationRequired ? registrationDeadline : '',
+        registrationDeadline: deadline?.toISOString() ?? '',
         openToOutsiders,
         posterUrl: savedPosterUrl,
         contactName: contactName.trim(),
@@ -998,6 +1019,7 @@ function NewSubmissionDialog({
               <label htmlFor="venue-details">Venue details <span className="optional-label">Optional</span></label>
               <input id="venue-details" value={venueDetails} onChange={(event) => setVenueDetails(event.target.value)} placeholder="Room, building, or meeting point" />
 
+              <p className="field-help">Event times and registration deadlines use Manila time (UTC+8).</p>
               <div className="form-two-columns">
                 <div>
                   <label htmlFor="event-start">Start date and time</label>

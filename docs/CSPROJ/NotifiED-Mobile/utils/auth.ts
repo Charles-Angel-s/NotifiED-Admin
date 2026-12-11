@@ -1,12 +1,12 @@
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { supabase } from './supabase';
+import { supabase, supabaseHost } from './supabase';
 import { unregisterPushNotifications } from './pushNotifications';
 
 // "Who is signed in" is owned by Supabase (see supabase.ts). The Microsoft Graph
 // token is kept separately here because the calendar feature will need it.
 const GRAPH_KEY = 'notified_graph';
-const PROFILE_EXISTS_PREFIX = 'notified:student-profile-exists:v1:';
+const PROFILE_EXISTS_PREFIX = `notified:student-profile-exists:v1:${supabaseHost}:`;
 
 export type GraphToken = {
   accessToken: string;

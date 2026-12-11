@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { createClient } from '@supabase/supabase-js';
 
 const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL!;
+export const supabaseHost = new URL(SUPABASE_URL).host;
 const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
 
 // supabase-js keeps the signed-in session here, so the student stays logged in

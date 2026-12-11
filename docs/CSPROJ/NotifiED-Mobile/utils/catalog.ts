@@ -46,7 +46,7 @@ export async function fetchSchoolsAndPrograms(): Promise<{ schools: School[]; pr
 export async function fetchOrganizations(): Promise<Org[]> {
   const { data, error } = await supabase
     .from('organizations')
-    .select('id,name,school_id,category:organization_categories(name)')
+    .select('id,name,school_id,category')
     .order('name');
   if (error) throw error;
   return (data ?? []).map((o: any) => ({

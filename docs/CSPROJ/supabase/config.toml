@@ -5,3 +5,9 @@ verify_jwt = true
 
 [functions.dispatch-push]
 verify_jwt = false
+
+[functions.sync-mobile-catalog]
+verify_jwt = false
+
+[functions.receive-mobile-catalog]
+verify_jwt = false

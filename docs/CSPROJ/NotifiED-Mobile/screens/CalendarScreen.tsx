@@ -248,7 +248,7 @@ export default function CalendarScreen() {
       const start = new Date(year, month, 1).toISOString();
       const end = new Date(year, month + 1, 1).toISOString();
       const monthCacheKey = `calendar.campus.${year}-${String(month + 1).padStart(2, '0')}`;
-      const campusFields = 'id,title,start_datetime,end_datetime,poster_url,venue:venues(name),venue_details,status';
+      const campusFields = 'id,title,start_datetime,end_datetime,poster_url,venue,venue_details,status';
       const [scheduleResult, campusResult, upcomingResult] = await Promise.allSettled([
         USE_MOCK ? Promise.resolve(mockEvents(year, month)) : fetchMonthEvents(year, month),
         supabase.from('events')

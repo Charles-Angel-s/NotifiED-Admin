@@ -91,10 +91,10 @@ export default function DashboardScreen() {
   const loadData = useCallback(async () => {
     const now = new Date();
     const session = await getSession();
-    const eventFields = 'id,event_type,host_name,title,description,start_datetime,end_datetime,poster_url,venue:venues(name),venue_details,category:event_categories(name),organizers:event_organizers(organization_id,organization_role,organization:organizations(name))';
+    const eventFields = 'id,event_type,host_name,title,description,start_datetime,end_datetime,poster_url,venue,venue_details,category,organizers';
     const settled = await Promise.allSettled([
       supabase.from('events').select(eventFields).eq('status', 'active').gte('end_datetime', now.toISOString()).order('start_datetime').limit(50),
-      supabase.from('organizations').select('id,name,logo_url,category:organization_categories(name)').eq('status', 'active').order('name').limit(8),
+      supabase.from('organizations').select('id,name,logo_url,category').eq('status', 'active').order('name').limit(8),
       supabase.from('announcement').select('announcement_id,title,content,created_at').order('created_at', { ascending: false }).limit(3),
       fetchMonthEvents(now.getFullYear(), now.getMonth()),
       session?.userId

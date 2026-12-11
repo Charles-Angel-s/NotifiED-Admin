@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, createNavigationContainerRef, type NavigatorScreenParams } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import LoginScreen from './screens/LoginScreen';
@@ -14,8 +14,20 @@ import { colors } from './theme';
 import ScreenSkeleton from './components/ScreenSkeleton';
 import * as Notifications from 'expo-notifications';
 
-const Stack = createNativeStackNavigator();
-const navigationRef = createNavigationContainerRef();
+type RootRoutes = {
+  Login: undefined;
+  Dashboard: NavigatorScreenParams<{
+    Events: { eventId: string };
+    Organizations: { organizationId: string };
+  }> | undefined;
+  ProfileSetup: { email?: string } | undefined;
+  AccessDenied: undefined;
+  Notifications: undefined;
+  Assistant: undefined;
+};
+
+const Stack = createNativeStackNavigator<RootRoutes>();
+const navigationRef = createNavigationContainerRef<RootRoutes>();
 let pendingNotificationResponse: Notifications.NotificationResponse | null = null;
 
 Notifications.setNotificationHandler({
@@ -31,11 +43,11 @@ function openNotificationDestination(response: Notifications.NotificationRespons
   if (!navigationRef.isReady()) return false;
   const data = response.notification.request.content.data as { eventId?: string; organizationId?: string };
   if (data.eventId) {
-    navigationRef.navigate('Dashboard' as never, { screen: 'Events', params: { eventId: data.eventId } } as never);
+    navigationRef.navigate('Dashboard', { screen: 'Events', params: { eventId: data.eventId } });
   } else if (data.organizationId) {
-    navigationRef.navigate('Dashboard' as never, { screen: 'Organizations', params: { organizationId: data.organizationId } } as never);
+    navigationRef.navigate('Dashboard', { screen: 'Organizations', params: { organizationId: data.organizationId } });
   } else {
-    navigationRef.navigate('Notifications' as never);
+    navigationRef.navigate('Notifications');
   }
   return true;
 }
@@ -54,7 +66,7 @@ const navTheme = {
 };
 
 export default function App() {
-  const [initialRoute, setInitialRoute] = useState<string | null>(null);
+  const [initialRoute, setInitialRoute] = useState<keyof RootRoutes | null>(null);
   const handledNotificationId = useRef<string | null>(null);
 
   // Decide the first screen from the saved Supabase session.

@@ -127,10 +127,10 @@ export default function NotificationScreen() {
         AsyncStorage.getItem(dismissedStorageKey),
         supabase.from('student_followed_organizations').select('organization_id').eq('student_id', session.userId),
         supabase.from('events')
-          .select('id,title,start_datetime,end_datetime,approved_at,venue:venues(name),organizers:event_organizers(organization_id,organization_role,organization:organizations(name))')
+          .select('id,title,start_datetime,end_datetime,approved_at,venue,organizers')
           .eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(40),
         supabase.from('organizations').select('id,name,approved_at,updated_at').eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(30),
-        supabase.from('event_registrations').select('event_id').eq('student_id', session.userId).eq('status', 'registered'),
+        supabase.from('event_registration').select('event_id').eq('student_id', session.userId).eq('status', 'registered'),
         supabase.from('student_saved_events').select('event_id').eq('student_id', session.userId),
       ]);
 
@@ -220,7 +220,7 @@ export default function NotificationScreen() {
       const registeredIds = [...new Set((registrationResult.data ?? []).map((row: any) => String(row.event_id)))];
       if (registeredIds.length) {
         const { data: registeredEvents, error: registeredEventsError } = await supabase.from('events')
-          .select('id,title,start_datetime,venue:venues(name)').eq('status', 'active').in('id', registeredIds)
+          .select('id,title,start_datetime,venue').eq('status', 'active').in('id', registeredIds)
           .gte('start_datetime', now.toISOString()).lte('start_datetime', reminderUntil);
         if (registeredEventsError) throw registeredEventsError;
         for (const event of (registeredEvents ?? []) as Array<{ id: string; title: string; start_datetime: string; venue: Relation<{ name: string }> }>) {

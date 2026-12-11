@@ -54,7 +54,6 @@ type StudentProfile = {
   full_name: string;
   email: string;
   student_number: string;
-  program_id: number | null;
   year_level: number | null;
   section: string | null;
   program_code: string;
@@ -167,14 +166,14 @@ export default function EventsScreen() {
     const session = await getSession();
     const [eventResult, studentResult, registrationResult, followedResult, savedResult] = await Promise.all([
       supabase.from('events')
-        .select('id,event_type,host_name,title,description,category:event_categories(name),venue:venues(name),venue_details,start_datetime,end_datetime,capacity,registration_required,registration_deadline,poster_url,contact_name,contact_email,status,organizers:event_organizers(organization_id,organization_role,is_primary,organization:organizations(name))')
+        .select('id,event_type,host_name,title,description,category,venue,venue_details,start_datetime,end_datetime,capacity,registration_required,registration_deadline,poster_url,contact_name,contact_email,status,organizers')
         .eq('status', 'active')
         .order('start_datetime'),
       session?.userId
-        ? supabase.from('student').select('id,full_name,email,student_number,program_id,year_level,section,program:programs(code,name)').eq('id', session.userId).maybeSingle()
+        ? supabase.from('student').select('id,full_name,email,student_number,program_code,program_name,year_level,section').eq('id', session.userId).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
       session?.userId
-        ? supabase.from('event_registrations').select('event_id,status').eq('student_id', session.userId)
+        ? supabase.from('event_registration').select('event_id,status').eq('student_id', session.userId)
         : Promise.resolve({ data: [], error: null }),
       session?.userId
         ? supabase.from('student_followed_organizations').select('organization_id').eq('student_id', session.userId)
@@ -209,30 +208,22 @@ export default function EventsScreen() {
       ...savedData.map((row: any) => row.event_id as string),
     ])].filter((id) => !activeIds.has(id));
     const historicalResult = relatedIds.length ? await supabase.from('events')
-      .select('id,event_type,host_name,title,description,category:event_categories(name),venue:venues(name),venue_details,start_datetime,end_datetime,capacity,registration_required,registration_deadline,poster_url,contact_name,contact_email,status,organizers:event_organizers(organization_id,organization_role,is_primary,organization:organizations(name))')
+      .select('id,event_type,host_name,title,description,category,venue,venue_details,start_datetime,end_datetime,capacity,registration_required,registration_deadline,poster_url,contact_name,contact_email,status,organizers')
       .in('id', relatedIds) : { data: [], error: null };
     const eventRows = [...activeEventRows, ...((historicalResult.data ?? []) as unknown as typeof activeEventRows)];
     const ids = eventRows.map((event) => event.id);
-    const [programRestrictions, yearRestrictions, countResult] = ids.length ? await Promise.all([
-      supabase.from('event_eligible_programs').select('event_id,program:programs(code)').in('event_id', ids),
-      supabase.from('event_eligible_year_levels').select('event_id,year_level').in('event_id', ids),
+    const [eligibilityResult, countResult] = ids.length ? await Promise.all([
+      supabase.from('event_eligibility').select('event_id,programs,years').in('event_id', ids),
       supabase.from('event_registration_counts').select('event_id,registered_count').in('event_id', ids),
-    ]) : [{ data: [], error: null }, { data: [], error: null }, { data: [], error: null }];
+    ]) : [{ data: [], error: null }, { data: [], error: null }];
 
-    const extraError = programRestrictions.error ?? yearRestrictions.error ?? countResult.error ?? studentResult.error ?? registrationResult.error ?? followedResult.error ?? savedResult.error ?? historicalResult.error;
+    const extraError = eligibilityResult.error ?? countResult.error ?? studentResult.error ?? registrationResult.error ?? followedResult.error ?? savedResult.error ?? historicalResult.error;
     if (extraError) setError('Events loaded, but some registration or profile details could not be retrieved. Refresh and try again.');
 
-    const programsByEvent = new Map<string, string[]>();
-    for (const row of programRestrictions.data ?? []) {
-      const eventId = (row as { event_id: string }).event_id;
-      const code = one((row as { program: Relation<{ code: string }> }).program)?.code;
-      if (code) programsByEvent.set(eventId, [...(programsByEvent.get(eventId) ?? []), code]);
-    }
-    const yearsByEvent = new Map<string, number[]>();
-    for (const row of yearRestrictions.data ?? []) {
-      const typedRow = row as { event_id: string; year_level: number };
-      yearsByEvent.set(typedRow.event_id, [...(yearsByEvent.get(typedRow.event_id) ?? []), typedRow.year_level]);
-    }
+    const eligibilityByEvent = new Map((eligibilityResult.data ?? []).map((row) => {
+      const restriction = row as { event_id: string; programs: string[]; years: string[] };
+      return [restriction.event_id, restriction] as const;
+    }));
     const countsByEvent = new Map<string, number>();
     for (const row of countResult.data ?? []) {
       countsByEvent.set(String((row as any).event_id), Number((row as any).registered_count ?? 0));
@@ -240,8 +231,8 @@ export default function EventsScreen() {
     const hydratedEvents = eventRows.map((event) => ({
       ...event,
       organizers: event.organizers ?? [],
-      eligible_programs: programsByEvent.get(event.id) ?? [],
-      eligible_year_levels: yearsByEvent.get(event.id) ?? [],
+      eligible_programs: eligibilityByEvent.get(event.id)?.programs ?? [],
+      eligible_year_levels: eligibilityByEvent.get(event.id)?.years.map(Number) ?? [],
       registered_count: countsByEvent.get(event.id) ?? 0,
     }));
     setEvents(hydratedEvents);
@@ -250,17 +241,15 @@ export default function EventsScreen() {
 
     if (studentResult.data) {
       const profile = studentResult.data as any;
-      const program = one(profile.program);
       setStudent({
         id: profile.id,
         full_name: profile.full_name,
         email: profile.email,
         student_number: profile.student_number,
-        program_id: profile.program_id,
-        year_level: profile.year_level,
+        year_level: profile.year_level == null ? null : Number(profile.year_level),
         section: profile.section,
-        program_code: program?.code ?? '',
-        program_name: program?.name ?? 'Program not set',
+        program_code: profile.program_code ?? '',
+        program_name: profile.program_name ?? 'Program not set',
       });
     } else {
       setStudent(null);
@@ -399,9 +388,10 @@ export default function EventsScreen() {
       attendee_year_level: registrationDetails.attendee_year_level.trim() || null,
       attendee_section: registrationDetails.attendee_section.trim(),
     };
-    const result = existingStatus === 'cancelled'
-      ? await supabase.from('event_registrations').update({ ...registrationPayload, status: 'registered' }).eq('event_id', selectedEvent.id).eq('student_id', student.id)
-      : await supabase.from('event_registrations').insert({ event_id: selectedEvent.id, student_id: student.id, status: 'registered', ...registrationPayload });
+    const result = await supabase.rpc('register_mobile_event', {
+      p_event_id: selectedEvent.id,
+      p_attendee: registrationPayload,
+    });
     setSavingRegistration(false);
     if (result.error) {
       Alert.alert('Registration not completed', result.error.message || 'The event could not be registered. Please try again.');

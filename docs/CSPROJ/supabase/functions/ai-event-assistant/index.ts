@@ -60,11 +60,11 @@ async function loadStudentNoticeSummaries(userClient: any, studentId: string): P
     const [followedResult, recentEventsResult, recentOrganizationsResult, registrationResult, savedResult] = await Promise.all([
       userClient.from('student_followed_organizations').select('organization_id').eq('student_id', studentId),
       userClient.from('events')
-        .select('id,title,start_datetime,approved_at,venue:venues(name),organizers:event_organizers(organization_id,organization_role,organization:organizations(name))')
+        .select('id,title,start_datetime,approved_at,venue,organizers')
         .eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(40),
       userClient.from('organizations').select('id,name,approved_at,updated_at')
         .eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(30),
-      userClient.from('event_registrations').select('event_id').eq('student_id', studentId).eq('status', 'registered'),
+      userClient.from('event_registration').select('event_id').eq('student_id', studentId).eq('status', 'registered'),
       userClient.from('student_saved_events').select('event_id').eq('student_id', studentId),
     ]);
     if ([followedResult.error, recentEventsResult.error, recentOrganizationsResult.error, registrationResult.error, savedResult.error].some(Boolean)) return null;
@@ -103,7 +103,7 @@ async function loadStudentNoticeSummaries(userClient: any, studentId: string): P
 
     const registeredIds = [...new Set((registrationResult.data ?? []).map((row: any) => String(row.event_id)))];
     if (registeredIds.length) {
-      const { data, error } = await userClient.from('events').select('id,title,start_datetime,venue:venues(name)')
+      const { data, error } = await userClient.from('events').select('id,title,start_datetime,venue')
         .eq('status', 'active').in('id', registeredIds).gte('start_datetime', now.toISOString()).lte('start_datetime', reminderUntil);
       if (error) return null;
       for (const event of (data ?? []) as any[]) {
@@ -174,22 +174,20 @@ Deno.serve(async (request) => {
     // send a student's name, email, student number, or section to the model.
     const { data: studentProfile, error: profileError } = await userClient
       .from('student')
-      .select('year_level,program:programs(code,name,school:schools(code,name))')
+      .select('year_level,program_code,program_name,school,school_code')
       .eq('id', userResult.user.id)
       .maybeSingle();
     if (profileError) console.warn('Could not load student profile for Ramsey:', profileError.message);
-    const program = first((studentProfile as any)?.program);
-    const school = first(program?.school);
     const profileContext = studentProfile ? {
-      school: school?.name ?? school?.code ?? null,
-      program: program?.name ?? program?.code ?? null,
+      school: studentProfile.school ?? studentProfile.school_code ?? null,
+      program: studentProfile.program_name ?? studentProfile.program_code ?? null,
       year_level: studentProfile.year_level ?? null,
     } : null;
 
     const now = new Date();
     const { data: eventRows, error: eventsError } = await userClient
       .from('events')
-      .select('id,title,description,start_datetime,end_datetime,registration_required,registration_deadline,host_name,venue_details,category:event_categories(name),venue:venues(name),organizers:event_organizers(organization_role,organization:organizations(name))')
+      .select('id,title,description,start_datetime,end_datetime,registration_required,registration_deadline,host_name,venue_details,category,venue,organizers')
       .eq('status', 'active')
       .gte('end_datetime', now.toISOString())
       .order('start_datetime', { ascending: true })

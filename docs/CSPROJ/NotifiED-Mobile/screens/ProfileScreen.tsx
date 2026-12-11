@@ -22,8 +22,8 @@ type StudentRow = {
   email: string;
   full_name: string;
   student_number: string;
-  program_id: number | null;
-  year_level: number | null;
+  program_code: string;
+  year_level: string | null;
   section: string;
 };
 
@@ -55,7 +55,7 @@ export default function ProfileScreen({ navigation }: any) {
         fetchSchoolsAndPrograms(),
         supabase
           .from('student')
-          .select('id,email,full_name,student_number,program_id,year_level,section')
+          .select('id,email,full_name,student_number,program_code,year_level,section')
           .eq('id', session.userId)
           .maybeSingle(),
       ]);
@@ -67,13 +67,13 @@ export default function ProfileScreen({ navigation }: any) {
       }
 
       const row = studentResult.data as StudentRow;
-      const selectedProgram = catalog.programs.find((program) => program.id === row.program_id);
+      const selectedProgram = catalog.programs.find((program) => program.code === row.program_code);
       setStudent(row);
       setSchools(catalog.schools);
       setPrograms(catalog.programs);
       setAcademic({
         schoolId: selectedProgram?.school_id ?? null,
-        programId: row.program_id,
+        programId: selectedProgram?.id ?? null,
         yearLevel: row.year_level == null ? '' : String(row.year_level),
         section: row.section ?? '',
       });
@@ -91,14 +91,15 @@ export default function ProfileScreen({ navigation }: any) {
 
   const yearOptions = yearLevelOptionsFor(programs, academic.programId);
   const hasAcademicChanges = Boolean(student && (
-    academic.programId !== student.program_id ||
-    (academic.yearLevel ? Number(academic.yearLevel) : null) !== student.year_level ||
+    programs.find((program) => program.id === academic.programId)?.code !== student.program_code ||
+    (academic.yearLevel || null) !== student.year_level ||
     academic.section.trim() !== student.section
   ));
   const initials = student?.full_name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase() ?? '';
 
   const handleSave = async () => {
-    if (!student || !academic.programId) {
+    const selectedProgram = programs.find((program) => program.id === academic.programId);
+    if (!student || !selectedProgram) {
       Alert.alert('Choose a program', 'Select your school and program before saving your academic details.');
       return;
     }
@@ -109,8 +110,8 @@ export default function ProfileScreen({ navigation }: any) {
 
     setSaving(true);
     const updated = {
-      program_id: academic.programId,
-      year_level: academic.yearLevel ? Number(academic.yearLevel) : null,
+      program_code: selectedProgram.code,
+      year_level: academic.yearLevel || null,
       section: academic.section.trim(),
     };
     const { error } = await supabase.from('student').update(updated).eq('id', student.id);

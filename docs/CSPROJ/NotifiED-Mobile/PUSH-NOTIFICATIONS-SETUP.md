@@ -4,19 +4,18 @@ The mobile app is wired to register this installation's Expo push token, let the
 
 ## 1. Apply the database migration
 
-Run `push-notifications.sql` in the SQL Editor of the existing NotifiED Supabase project. It creates an owner-protected device-token table, a private delivery queue, and triggers for published campus events and organizations. A scheduled job queues reminders for registered events and saved events whose registration closes within 24 hours.
+Run `push-notifications.sql` in the SQL Editor of the dedicated mobile Supabase project after the core ERD schema. It creates an owner-protected device-token table, a private delivery queue, and triggers for published campus events and organizations. A scheduled job queues reminders for registered events and saved events whose registration closes within 24 hours.
 
-The migration assumes the existing schema has `student`, `events`, `event_organizers`, `organizations`, `event_registrations`, `student_saved_events`, and `student_followed_organizations` with the columns used in the mobile app.
+The migration assumes the existing schema has `student`, `event`, `event_organizer`, `organization`, `event_registration`, `student_saved_events`, and `student_followed_organizations` with the columns used in the mobile app.
 
 ## 2. Deploy the dispatcher
 
-Install/use the Supabase CLI, then run these commands from `docs/CSPROJ/supabase` so the CLI uses this project's `config.toml`. Link it to the existing project if it is not already linked. Generate a long random secret and set it as an Edge Function secret; do not put it in the mobile app or commit it:
+Install/use the Supabase CLI, then run these commands from `docs/CSPROJ`, which contains the `supabase` directory. Use the dedicated mobile project reference. Generate a long random secret and set it as an Edge Function secret; do not put it in the mobile app or commit it:
 
 ```sh
-cd docs/CSPROJ/supabase
-supabase link --project-ref YOUR_PROJECT_REF
-supabase secrets set PUSH_DISPATCH_SECRET="YOUR_LONG_RANDOM_SECRET" --project-ref YOUR_PROJECT_REF
-supabase functions deploy dispatch-push --project-ref YOUR_PROJECT_REF
+cd docs/CSPROJ
+supabase secrets set PUSH_DISPATCH_SECRET="YOUR_LONG_RANDOM_SECRET" --remote=YOUR_PROJECT_REF
+supabase functions deploy dispatch-push --remote=YOUR_PROJECT_REF --no-verify-jwt
 ```
 
 The function uses Supabase's server-side `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` environment variables. Its endpoint has JWT verification disabled in `docs/CSPROJ/supabase/config.toml`, and it independently checks the `x-push-dispatch-secret` header. Only the scheduled database job should call it.

@@ -129,7 +129,7 @@ export default function OrganizationScreen() {
 
     const { data: organizations, error: organizationsError } = await supabase
       .from('organizations')
-      .select('id,name,description,goals,logo_url,category:organization_categories(name),school:schools(code,name)')
+      .select('id,name,description,goals,logo_url,category,school')
       .eq('status', 'active')
       .order('name');
 
@@ -161,7 +161,7 @@ export default function OrganizationScreen() {
       supabase.from('organization_social_links').select('id,organization_id,platform,url,sort_order').in('organization_id', organizationIds).order('sort_order'),
       supabase.from('organization_officer_directory').select('id,organization_id,display_name,position').in('organization_id', organizationIds),
       supabase.from('events')
-        .select('id,title,description,start_datetime,end_datetime,poster_url,venue:venues(name),organizers:event_organizers(organization_id,organization_role)')
+        .select('id,title,description,start_datetime,end_datetime,poster_url,venue,organizers')
         .eq('status', 'active')
         .gte('end_datetime', new Date().toISOString())
         .order('start_datetime'),

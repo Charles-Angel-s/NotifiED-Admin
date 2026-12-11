@@ -178,7 +178,7 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
   const [saving, setSaving] = useState(false);
 
   // Data from the database
-  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'empty' | 'error'>('loading');
   const [schools, setSchools] = useState<School[]>([]);
   const [programs, setPrograms] = useState<Program[]>([]);
   const [organizations, setOrganizations] = useState<Org[]>([]);
@@ -208,7 +208,7 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
       setSchools(catalog.schools);
       setPrograms(catalog.programs);
       setOrganizations(orgs);
-      setCatalogState('ready');
+      setCatalogState(catalog.schools.length && catalog.programs.length ? 'ready' : 'empty');
     } catch (err) {
       console.error(err);
       setCatalogState('error');
@@ -254,13 +254,18 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
         return;
       }
 
+      const selectedProgram = programs.find((program) => program.id === academic.programId);
+      if (!selectedProgram) {
+        Alert.alert('Choose a program', 'Select a valid academic program before saving your profile.');
+        return;
+      }
       const { error } = await supabase.from('student').insert({
         id: user.id,
         email: accountEmail,
         full_name: buildFullName(firstName, middleName, lastName),
         student_number: studentId,
-        program_id: academic.programId,
-        year_level: academic.yearLevel ? Number(academic.yearLevel) : null,
+        program_code: selectedProgram.code,
+        year_level: academic.yearLevel || null,
         section: academic.section.trim(),
       });
 
@@ -344,11 +349,15 @@ export default function ProfileSetupScreen({ navigation, route }: any) {
 
         {/* Card */}
         <View style={styles.card}>
-          {catalogState === 'error' && (
+          {(catalogState === 'error' || catalogState === 'empty') && (
             <View style={styles.stateBox}>
               <Icon name="search" size={32} color={colors.primary} />
-              <Text style={styles.stateTitle}>Couldn't load the form</Text>
-              <Text style={styles.stateText}>Check your connection and try again.</Text>
+              <Text style={styles.stateTitle}>
+                {catalogState === 'empty' ? 'School and program list unavailable' : "Couldn't load the form"}
+              </Text>
+              <Text style={styles.stateText}>
+                {catalogState === 'empty' ? 'Try loading the school and program list again.' : 'Check your connection and try again.'}
+              </Text>
               <PressableScale onPress={loadCatalog} style={[styles.primaryButton, styles.retryButton]}>
                 <Text style={styles.primaryText}>Try again</Text>
               </PressableScale>

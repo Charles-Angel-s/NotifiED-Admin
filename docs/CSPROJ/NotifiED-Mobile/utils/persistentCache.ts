@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { supabaseHost } from './supabase';
 
-const CACHE_PREFIX = 'notified:public-cache:v1:';
+const CACHE_PREFIX = `notified:public-cache:v1:${supabaseHost}:`;
 
 type CacheEntry<T> = {
   savedAt: number;

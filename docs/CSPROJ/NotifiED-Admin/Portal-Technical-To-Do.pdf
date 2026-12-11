@@ -1,0 +1,86 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 3448 >>
+stream
+0.05 0.34 0.39 rg 45 746 32 4 re f
+BT /F2 27 Tf 0.09 0.16 0.25 rg 1 0 0 1 45 716 Tm (NotifiED Portal To-Do List) Tj ET
+BT /F1 11 Tf 0.28 0.34 0.43 rg 1 0 0 1 46 692 Tm (Technical assignments from the December 1, 2026 midterm defense) Tj ET
+0.85 0.88 0.91 RG 0.7 w 45 676 m 567 676 l S
+BT /F2 10 Tf 0.05 0.34 0.39 rg 1 0 0 1 45 650 Tm (Member 1) Tj ET
+BT /F2 15 Tf 0.09 0.16 0.25 rg 1 0 0 1 130 650 Tm (Organizer event actions) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 626 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 628 Tm (Add Edit, Reschedule, and Cancel for published events.) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 604 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 606 Tm (Show proposed changes, request status, and the reviewer's reason.) Tj ET
+0.85 0.88 0.91 RG 0.7 w 45 590 m 567 590 l S
+BT /F2 10 Tf 0.05 0.34 0.39 rg 1 0 0 1 45 564 Tm (Member 2) Tj ET
+BT /F2 15 Tf 0.09 0.16 0.25 rg 1 0 0 1 130 564 Tm (Admin review and database logic) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 540 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 542 Tm (Route requests through Approve, Deny, or Needs changes.) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 518 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 520 Tm (Validate dates, deadlines, and venue conflicts on the server.) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 496 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 498 Tm (Use the same event ID and preserve bookings when an event is cancelled.) Tj ET
+0.85 0.88 0.91 RG 0.7 w 45 482 m 567 482 l S
+BT /F2 10 Tf 0.05 0.34 0.39 rg 1 0 0 1 45 456 Tm (Member 3) Tj ET
+BT /F2 15 Tf 0.09 0.16 0.25 rg 1 0 0 1 130 456 Tm (Accounts and permissions) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 432 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 434 Tm (Set up separate admin and organizer accounts.) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 410 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 412 Tm (Enforce event ownership and review permissions in Supabase.) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 388 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 390 Tm (Record who made each decision and when.) Tj ET
+0.85 0.88 0.91 RG 0.7 w 45 374 m 567 374 l S
+BT /F2 10 Tf 0.05 0.34 0.39 rg 1 0 0 1 45 348 Tm (Member 4) Tj ET
+BT /F2 15 Tf 0.09 0.16 0.25 rg 1 0 0 1 130 348 Tm (Publishing and verification) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 324 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 326 Tm (Verify approved edits, reschedules, and cancellations sync to Mobile.) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 302 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 304 Tm (Check that a cancelled event blocks new bookings and keeps history.) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 280 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 282 Tm (Test change notices and reminders for registered students.) Tj ET
+0.85 0.88 0.91 RG 0.7 w 45 266 m 567 266 l S
+BT /F2 15 Tf 0.09 0.16 0.25 rg 1 0 0 1 45 209 Tm (Team checkpoints) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 182 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 184 Tm (Agree on request fields and confirm the three review decisions.) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 159 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 161 Tm (Demo one event from publish to reschedule to cancellation.) Tj ET
+0.05 0.34 0.39 RG 0.8 w 46 136 9 9 re S
+BT /F1 11 Tf 0.09 0.16 0.25 rg 1 0 0 1 64 138 Tm (Confirm whether post-approval AI processing is in portal scope.) Tj ET
+BT /F1 9 Tf 0.28 0.34 0.43 rg 1 0 0 1 46 96 Tm (Source: Midterm defense minutes, Sections 3.4-3.6) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Title (NotifiED Portal To-Do List) /Subject (Technical assignments for the project team) >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000257 00000 n 
+0000000327 00000 n 
+0000000402 00000 n 
+0000003901 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R /Info 7 0 R >>
+startxref
+4012
+%%EOF

@@ -1,13 +1,13 @@
 -- Remote push support for the NotifiED mobile app.
--- Apply once in the existing Supabase project's SQL Editor. This adds only
--- device tokens and a private delivery queue; it does not alter campus data.
+-- Apply in the dedicated mobile project after mobile-only-schema.sql.
+-- Device tokens and delivery jobs are operational data in mobile_private.
 -- Deploy docs/CSPROJ/supabase/functions/dispatch-push before enabling the cron job.
 
 begin;
 
-create table if not exists public.student_push_tokens (
+create table if not exists mobile_private.student_push_tokens (
   id bigint generated always as identity primary key,
-  student_id uuid not null references public.student(id) on delete cascade,
+  student_id char(36) not null references public.student(id) on delete cascade,
   installation_id text not null,
   expo_push_token text not null,
   platform text not null check (platform in ('android', 'ios')),
@@ -16,18 +16,25 @@ create table if not exists public.student_push_tokens (
   unique (student_id, installation_id)
 );
 
-alter table public.student_push_tokens enable row level security;
-drop policy if exists "Students manage their own push tokens" on public.student_push_tokens;
+alter table mobile_private.student_push_tokens enable row level security;
+drop policy if exists "Students manage their own push tokens" on mobile_private.student_push_tokens;
 create policy "Students manage their own push tokens"
-  on public.student_push_tokens for all to authenticated
-  using (student_id = auth.uid())
-  with check (student_id = auth.uid());
+  on mobile_private.student_push_tokens for all to authenticated
+  using (student_id = (select auth.uid())::text)
+  with check (student_id = (select auth.uid())::text);
+grant select, insert, update, delete on mobile_private.student_push_tokens to authenticated;
+grant usage on schema mobile_private to authenticated, service_role;
+grant usage, select on sequence mobile_private.student_push_tokens_id_seq to authenticated;
+grant select, delete on mobile_private.student_push_tokens to service_role;
+create view public.student_push_tokens with (security_invoker = true) as
+select * from mobile_private.student_push_tokens;
+revoke all on public.student_push_tokens from public, anon, authenticated;
 grant select, insert, update, delete on public.student_push_tokens to authenticated;
-grant usage, select on sequence public.student_push_tokens_id_seq to authenticated;
+grant select, delete on public.student_push_tokens to service_role;
 
-create table if not exists public.push_notification_queue (
+create table if not exists mobile_private.push_notification_queue (
   id bigint generated always as identity primary key,
-  student_id uuid not null references public.student(id) on delete cascade,
+  student_id char(36) not null references public.student(id) on delete cascade,
   dedupe_key text not null unique,
   title text not null,
   body text not null,
@@ -41,22 +48,22 @@ create table if not exists public.push_notification_queue (
 );
 
 create index if not exists push_notification_queue_due_idx
-  on public.push_notification_queue (scheduled_at, claimed_at)
+  on mobile_private.push_notification_queue (scheduled_at, claimed_at)
   where sent_at is null;
-alter table public.push_notification_queue enable row level security;
-revoke all on public.push_notification_queue from anon, authenticated;
+alter table mobile_private.push_notification_queue enable row level security;
+revoke all on mobile_private.push_notification_queue from anon, authenticated;
 
 create or replace function public.enqueue_event_push_notifications()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
-  event_row public.events%rowtype;
+  event_row public.event%rowtype;
   should_send boolean := false;
 begin
-  if tg_table_name = 'events' then
+  if tg_table_name = 'event' then
     event_row := new;
     if tg_op = 'INSERT' then
       should_send := true;
@@ -67,14 +74,14 @@ begin
     if event_row.event_type = 'general'
        and event_row.status = 'active'
        and should_send then
-      insert into public.push_notification_queue (student_id, dedupe_key, title, body, payload)
+      insert into mobile_private.push_notification_queue (student_id, dedupe_key, title, body, payload)
       select s.id,
              'event-published:' || event_row.id::text || ':' || s.id::text,
              'New campus event',
              event_row.title || ' is now on the campus calendar.',
              jsonb_build_object('eventId', event_row.id, 'kind', 'event')
       from public.student s
-      where exists (select 1 from public.student_push_tokens t where t.student_id = s.id)
+      where exists (select 1 from mobile_private.student_push_tokens t where t.student_id = s.id)
       on conflict (dedupe_key) do nothing;
     end if;
     return new;
@@ -83,10 +90,10 @@ begin
   -- Organization events are published by the admin approval function before
   -- it inserts event_organizers. Enqueue from the host link so the host exists.
   if new.organization_role <> 'host' then return new; end if;
-  select * into event_row from public.events where id = new.event_id and status = 'active';
+  select * into event_row from public.event where id = new.event_id and status = 'active';
   if not found then return new; end if;
 
-  insert into public.push_notification_queue (student_id, dedupe_key, title, body, payload)
+  insert into mobile_private.push_notification_queue (student_id, dedupe_key, title, body, payload)
   select s.id,
          'event-published:' || event_row.id::text || ':' || s.id::text,
          case when followed.student_id is not null
@@ -98,56 +105,56 @@ begin
   from public.student s
   left join public.student_followed_organizations followed
     on followed.student_id = s.id and followed.organization_id = new.organization_id
-  left join public.organizations org on org.id = new.organization_id
-  where exists (select 1 from public.student_push_tokens t where t.student_id = s.id)
+  left join public.organization org on org.id = new.organization_id
+  where exists (select 1 from mobile_private.student_push_tokens t where t.student_id = s.id)
   on conflict (dedupe_key) do nothing;
   return new;
 end;
 $$;
 
-drop trigger if exists enqueue_general_event_push on public.events;
+drop trigger if exists enqueue_general_event_push on public.event;
 create trigger enqueue_general_event_push
-  after insert or update of status on public.events
+  after insert or update of status on public.event
   for each row execute function public.enqueue_event_push_notifications();
 
-drop trigger if exists enqueue_organization_event_push on public.event_organizers;
+drop trigger if exists enqueue_organization_event_push on public.event_organizer;
 create trigger enqueue_organization_event_push
-  after insert on public.event_organizers
+  after insert on public.event_organizer
   for each row execute function public.enqueue_event_push_notifications();
 
 create or replace function public.enqueue_organization_push_notifications()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   if tg_op = 'INSERT' then
     if new.status = 'active' then
-      insert into public.push_notification_queue (student_id, dedupe_key, title, body, payload)
+      insert into mobile_private.push_notification_queue (student_id, dedupe_key, title, body, payload)
       select s.id,
              'organization-published:' || new.id::text || ':' || s.id::text,
              'New campus organization',
              new.name || ' is now in the organization directory.',
              jsonb_build_object('organizationId', new.id, 'kind', 'organization')
       from public.student s
-      where exists (select 1 from public.student_push_tokens t where t.student_id = s.id)
+      where exists (select 1 from mobile_private.student_push_tokens t where t.student_id = s.id)
       on conflict (dedupe_key) do nothing;
     end if;
     return new;
   end if;
 
   if old.status = 'active' and new.status = 'active'
-     and (old.name, old.description, old.goals, old.category_id, old.school_id, old.logo_url)
-       is distinct from (new.name, new.description, new.goals, new.category_id, new.school_id, new.logo_url) then
-    insert into public.push_notification_queue (student_id, dedupe_key, title, body, payload)
+     and (old.name, old.description, old.goals, old.category, old.school_code, old.logo_url, old.contacts, old.officers, old.social_links)
+       is distinct from (new.name, new.description, new.goals, new.category, new.school_code, new.logo_url, new.contacts, new.officers, new.social_links) then
+    insert into mobile_private.push_notification_queue (student_id, dedupe_key, title, body, payload)
     select f.student_id,
            'organization-updated:' || new.id::text || ':' || f.student_id::text || ':' || floor(extract(epoch from clock_timestamp()))::bigint::text,
            'An organization you follow posted an update',
            new.name || ' updated its organization profile.',
            jsonb_build_object('organizationId', new.id, 'kind', 'organization-update')
     from public.student_followed_organizations f
-    join public.student_push_tokens t on t.student_id = f.student_id
+    join mobile_private.student_push_tokens t on t.student_id = f.student_id
     where f.organization_id = new.id
     on conflict (dedupe_key) do nothing;
   end if;
@@ -155,17 +162,17 @@ begin
 end;
 $$;
 
-drop trigger if exists enqueue_organization_push on public.organizations;
+drop trigger if exists enqueue_organization_push on public.organization;
 create trigger enqueue_organization_push
-  after insert or update of name, description, goals, category_id, school_id, logo_url, status
-  on public.organizations for each row
+  after insert or update of name, description, goals, category, school_code, logo_url, status, contacts, officers, social_links
+  on public.organization for each row
   execute function public.enqueue_organization_push_notifications();
 
 create or replace function public.claim_push_notification_jobs(p_limit integer default 100)
-returns table (id bigint, student_id uuid, title text, body text, payload jsonb, attempts integer)
+returns table (id bigint, student_id char(36), title text, body text, payload jsonb, attempts integer)
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   if coalesce(auth.role(), '') <> 'service_role' then
@@ -173,31 +180,31 @@ begin
   end if;
 
   -- Queue one reminder per student/event as the event enters its 24-hour window.
-  insert into public.push_notification_queue (student_id, dedupe_key, title, body, payload)
+  insert into mobile_private.push_notification_queue (student_id, dedupe_key, title, body, payload)
   select r.student_id,
          'event-reminder:' || e.id::text || ':' || r.student_id::text,
          'Your registered event is coming up',
          e.title || ' starts within 24 hours.',
          jsonb_build_object('eventId', e.id, 'kind', 'event-reminder')
-  from public.event_registrations r
-  join public.events e on e.id = r.event_id
-  join public.student_push_tokens t on t.student_id = r.student_id
+  from public.event_registration r
+  join public.event e on e.id = r.event_id
+  join mobile_private.student_push_tokens t on t.student_id = r.student_id
   where r.status = 'registered' and e.status = 'active'
     and e.start_datetime > now() and e.start_datetime <= now() + interval '24 hours'
   group by r.student_id, e.id, e.title
   on conflict (dedupe_key) do nothing;
 
   -- A reminder for a saved event when registration closes within 24 hours.
-  insert into public.push_notification_queue (student_id, dedupe_key, title, body, payload)
+  insert into mobile_private.push_notification_queue (student_id, dedupe_key, title, body, payload)
   select saved.student_id,
          'registration-deadline:' || e.id::text || ':' || saved.student_id::text,
          'Registration closes soon',
          'Registration for ' || e.title || ' closes within 24 hours.',
          jsonb_build_object('eventId', e.id, 'kind', 'registration-deadline')
   from public.student_saved_events saved
-  join public.events e on e.id = saved.event_id
-  join public.student_push_tokens t on t.student_id = saved.student_id
-  where e.status = 'active' and e.registration_required
+  join public.event e on e.id = saved.event_id
+  join mobile_private.student_push_tokens t on t.student_id = saved.student_id
+  where e.status = 'active' and e.registration_required = 1
     and e.registration_deadline > now()
     and e.registration_deadline <= now() + interval '24 hours'
   group by saved.student_id, e.id, e.title
@@ -205,14 +212,14 @@ begin
 
   return query
   with due as (
-    select q.id from public.push_notification_queue q
+    select q.id from mobile_private.push_notification_queue q
     where q.sent_at is null and q.attempts < 8 and q.scheduled_at <= now()
       and (q.claimed_at is null or q.claimed_at < now() - interval '5 minutes')
     order by q.scheduled_at, q.id
     for update skip locked
     limit least(greatest(coalesce(p_limit, 100), 1), 500)
   ), claimed as (
-    update public.push_notification_queue q
+    update mobile_private.push_notification_queue q
     set claimed_at = now(), attempts = q.attempts + 1
     from due where q.id = due.id
     returning q.id, q.student_id, q.title, q.body, q.payload, q.attempts
@@ -228,13 +235,13 @@ create or replace function public.finish_push_notification_job(
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   if coalesce(auth.role(), '') <> 'service_role' then
     raise exception 'Service role only';
   end if;
-  update public.push_notification_queue
+  update mobile_private.push_notification_queue
   set sent_at = case when p_success or attempts >= 8 then now() else null end,
       claimed_at = null,
       last_error = case when p_success then null else left(coalesce(p_error, 'Push delivery failed'), 500) end
