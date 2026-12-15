@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
+import { OrganizerRegistration } from './OrganizerRegistration'
+import { PasswordInput } from './PasswordInput'
 import {
   Workspace,
   type DemoOrganization,
@@ -93,7 +95,11 @@ function App() {
   const [activeRole, setActiveRole] = useState<DemoRole | null>(null)
   const [signedInEmail, setSignedInEmail] = useState('')
   const [reviewerName, setReviewerName] = useState('')
-  const [loadingRole, setLoadingRole] = useState<DemoRole | null>(null)
+  const [signInRole, setSignInRole] = useState<DemoRole | null>(null)
+  const [registering, setRegistering] = useState(false)
+  const [loginEmail, setLoginEmail] = useState('')
+  const [loginPassword, setLoginPassword] = useState('')
+  const [signingIn, setSigningIn] = useState(false)
   const [signInError, setSignInError] = useState('')
   const [reviewDataError, setReviewDataError] = useState('')
   const [submissions, setSubmissions] = useState<DemoSubmission[]>([])
@@ -252,26 +258,47 @@ function App() {
     }))
   }
 
-  function chooseRole(nextRole: DemoRole) {
-    void signInAndOpenWorkspace(nextRole)
+  function chooseRole(nextRole: DemoRole, email = '') {
+    setRegistering(false)
+    setLoginEmail(email)
+    setLoginPassword('')
+    setSignInError('')
+    setSignInRole(nextRole)
   }
 
-  async function signInAndOpenWorkspace(nextRole: DemoRole) {
-    const { VITE_DEMO_EMAIL, VITE_DEMO_PASSWORD } = import.meta.env
-    if (!VITE_DEMO_EMAIL || !VITE_DEMO_PASSWORD) {
-      setSignInError('Add the Supabase URL, anon key, and demo credentials to the Admin app .env.local file.')
-      return
-    }
-
-    setLoadingRole(nextRole)
+  async function signInAndOpenWorkspace(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!signInRole || signingIn) return
+    setSigningIn(true)
     setSignInError('')
     try {
-      const { data, error } = await getSupabaseClient().auth.signInWithPassword({
-        email: VITE_DEMO_EMAIL,
-        password: VITE_DEMO_PASSWORD,
+      const client = getSupabaseClient()
+      const { data, error } = await client.auth.signInWithPassword({
+        email: loginEmail.trim(),
+        password: loginPassword,
       })
+      if (error?.code === 'email_not_confirmed') throw new Error('Verify your email before signing in.')
       if (error) throw error
-      const email = data.user.email ?? VITE_DEMO_EMAIL
+      setLoginPassword('')
+
+      try {
+        if (!data.user.email_confirmed_at) throw new Error('Verify your email before signing in.')
+        const { data: authorized, error: roleError } = await client.rpc(signInRole === 'admin' ? 'is_admin' : 'is_organizer')
+        if (roleError) throw new Error('Could not check your portal access. Try again or contact the portal team.')
+        if (authorized !== true) {
+          if (signInRole !== 'organizer' || data.user.user_metadata?.registration_flow !== 'organizer') {
+            throw new Error(`This account does not have ${signInRole} access.`)
+          }
+          // Activate the organizer membership on the first verified sign-in.
+          const { error: activationError } = await client.rpc('activate_organizer_account')
+          if (activationError) throw new Error('Could not activate organizer access. Try again or contact the portal team.')
+        }
+      } catch (accessError) {
+        await client.auth.signOut({ scope: 'local' })
+        throw accessError
+      }
+
+      const email = data.user.email ?? loginEmail.trim()
       setSignedInEmail(email)
       setReviewerName(String(data.user.user_metadata?.full_name ?? data.user.user_metadata?.name ?? ''))
       setReviewDataError('')
@@ -279,22 +306,30 @@ function App() {
       setOrganizations([])
       setOrganizationChangeRequests([])
       try {
-        await loadReviewData(nextRole, email)
+        await loadReviewData(signInRole, email)
       } catch (loadError) {
         setReviewDataError(`Could not load the Supabase review queue: ${describeDatabaseError(loadError)}`)
       }
-      setActiveRole(nextRole)
+      setActiveRole(signInRole)
     } catch (error) {
-      setSignInError(error instanceof Error ? error.message : 'Could not sign in to the demo account.')
+      setSignInError(error instanceof Error ? error.message : 'Could not sign in.')
     } finally {
-      setLoadingRole(null)
+      setSigningIn(false)
     }
   }
 
   async function returnToRoleSelection() {
-    await getSupabaseClient().auth.signOut()
+    await getSupabaseClient().auth.signOut({ scope: 'local' })
     setSignedInEmail('')
     setActiveRole(null)
+    resetPortalForm()
+  }
+
+  function resetPortalForm() {
+    setRegistering(false)
+    setSignInRole(null)
+    setLoginPassword('')
+    setSignInError('')
   }
 
   async function addSubmission(submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) {
@@ -729,7 +764,7 @@ function App() {
     <main className="portal-shell">
       <section className="welcome-panel" aria-label="About NotifiED">
         <div className="welcome-panel__inner">
-          <a className="brand" href="#home" onClick={returnToRoleSelection} aria-label="NotifiED home">
+          <a className="brand" href="#home" aria-label="NotifiED portal">
             <BrandMark />
             <span>Notifi<span className="brand__accent">ED</span></span>
           </a>
@@ -765,41 +800,53 @@ function App() {
 
       <section className="login-panel" id="home" aria-labelledby="login-title">
         <div className="login-panel__topline">
-          <span className="demo-tag"><span /> DEMO PORTAL</span>
+          <span className="demo-tag"><span /> CAMPUS PORTAL</span>
           <span className="login-panel__caption">NotifiED Admin</span>
         </div>
 
-        <div className="login-content" aria-live="polite">
-          <p className="eyebrow">WELCOME TO NOTIFIED</p>
-          <h2 id="login-title">Open a<br /><span>demo workspace</span></h2>
-          <p className="login-description">
-            Choose a workspace to explore the organizer and admin workflows.
-          </p>
+        <div className="login-content">
+          {registering ? (
+            <OrganizerRegistration onBack={resetPortalForm} onSignIn={(email) => chooseRole('organizer', email)} />
+          ) : signInRole ? (
+            <>
+              <button type="button" className="back-button form-back-button" disabled={signingIn} onClick={resetPortalForm}>Back to portal</button>
+              <h2 id="login-title">{signInRole === 'admin' ? 'Admin sign-in' : 'Organizer sign-in'}</h2>
+              <form className="login-form" onSubmit={signInAndOpenWorkspace}>
+                <label htmlFor="portal-email">Email address</label>
+                <input id="portal-email" type="email" autoComplete="username" required disabled={signingIn} value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} />
+                <label htmlFor="portal-password">Password</label>
+                <PasswordInput id="portal-password" autoComplete="current-password" required disabled={signingIn} value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} />
+                <button className="submit-button" disabled={signingIn}>{signingIn ? 'Signing in…' : 'Sign in'}</button>
+              </form>
+              {signInError && <p className="sign-in-error" role="alert">{signInError}</p>}
+            </>
+          ) : (
+            <>
+              <p className="eyebrow">WELCOME TO NOTIFIED</p>
+              <h2 id="login-title">Open your <span>workspace</span></h2>
 
-          <div className="role-options" aria-label="Choose a demo workspace">
-            <button className="role-card" type="button" onClick={() => chooseRole('organizer')} disabled={loadingRole !== null}>
-              <span className="role-card__icon role-card__icon--organizer"><OrganizerIcon /></span>
-              <span className="role-card__copy">
-                <strong>{loadingRole === 'organizer' ? 'Signing in…' : 'Continue as Organizer'}</strong>
-                <span>Submit events and organization updates</span>
-              </span>
-              <span className="role-card__arrow"><ArrowIcon /></span>
-            </button>
-            <button className="role-card" type="button" onClick={() => chooseRole('admin')} disabled={loadingRole !== null}>
-              <span className="role-card__icon role-card__icon--admin"><AdminIcon /></span>
-              <span className="role-card__copy">
-                <strong>{loadingRole === 'admin' ? 'Signing in…' : 'Continue as Admin'}</strong>
-                <span>Review and approve campus submissions</span>
-              </span>
-              <span className="role-card__arrow"><ArrowIcon /></span>
-            </button>
-          </div>
+              <div className="role-options">
+                <button className="role-card" type="button" onClick={() => chooseRole('organizer')}>
+                  <span className="role-card__icon role-card__icon--organizer"><OrganizerIcon /></span>
+                  <span className="role-card__copy">
+                    <strong>Sign in as Organizer</strong>
+                    <span>Submit events and organization updates</span>
+                  </span>
+                  <span className="role-card__arrow"><ArrowIcon /></span>
+                </button>
+                <button className="role-card" type="button" onClick={() => chooseRole('admin')}>
+                  <span className="role-card__icon role-card__icon--admin"><AdminIcon /></span>
+                  <span className="role-card__copy">
+                    <strong>Sign in as Admin</strong>
+                    <span>Review and approve campus submissions</span>
+                  </span>
+                  <span className="role-card__arrow"><ArrowIcon /></span>
+                </button>
+              </div>
 
-          <div className="demo-note">
-            <span className="demo-note__spark">✳</span>
-            <p><strong>Demo mode</strong> — choose a workspace to sign in with the configured demo account.</p>
-          </div>
-          {signInError && <p className="sign-in-error" role="alert">{signInError}</p>}
+              <button type="button" className="back-button" onClick={() => setRegistering(true)}>Register as an Organizer <ArrowIcon /></button>
+            </>
+          )}
         </div>
         <footer className="login-footer">
           <span>NotifiED · Campus, connected.</span>
