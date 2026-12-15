@@ -88,6 +88,35 @@
   color: #f4e7c9;
 }
 
+.event-published-list,
+.event-request-list { display: grid; gap: 14px; margin-bottom: 22px; }
+.event-published-card { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--campus-border); border-radius: 12px; background: #fff; }
+.event-published-card > div:first-child { display: grid; gap: 5px; }
+.event-published-card > div:first-child span,
+.change-request-card__meta { color: var(--campus-muted); font-size: 12px; }
+.event-change-actions,
+.event-change-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.event-change-form { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--campus-border); border-radius: 10px; background: var(--campus-bg); }
+.event-change-form label { display: grid; gap: 6px; font-size: 12px; font-weight: 700; }
+.event-change-form input,
+.event-change-form textarea,
+.event-change-form select,
+.event-change-review-actions textarea { width: 100%; padding: 10px; border: 1px solid var(--campus-border); border-radius: 7px; background: #fff; color: var(--campus-text); font: inherit; }
+.event-change-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.event-change-current { display: grid; gap: 6px; padding: 12px; border-radius: 8px; background: #fff; color: var(--campus-muted); font-size: 12px; }
+.event-change-current strong { color: var(--campus-text); }
+.event-request-diff { display: grid; gap: 9px; margin: 14px 0; }
+.event-request-diff__row { display: grid; grid-template-columns: minmax(95px, .65fr) minmax(0, 1fr) 20px minmax(0, 1fr); gap: 10px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--campus-border); font-size: 12px; overflow-wrap: anywhere; }
+.event-request-diff__row strong { color: var(--campus-muted); }
+.event-change-review-actions { display: grid; grid-template-columns: repeat(3, max-content); }
+.event-change-review-actions textarea { grid-column: 1 / -1; }
+.event-change-review-actions .form-error { grid-column: 1 / -1; }
+@media (max-width: 640px) {
+  .event-change-fields { grid-template-columns: 1fr; }
+  .event-request-diff__row { grid-template-columns: 1fr; gap: 4px; }
+  .event-request-diff__row > span[aria-hidden="true"] { display: none; }
+}
+
 .nav-glyph {
   width: 17px;
   color: var(--campus-accent);
