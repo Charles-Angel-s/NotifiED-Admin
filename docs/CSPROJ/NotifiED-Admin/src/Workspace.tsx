@@ -1680,6 +1680,10 @@ export function Workspace({
             </a>
           ))}
         </nav>
+        <a className="workspace-other-role" href={isAdmin ? '/?workspace=organizer' : '/?workspace=admin'}
+          target="_blank" rel="noopener">
+          Open {isAdmin ? 'Organizer' : 'Admin'} workspace <span aria-hidden="true">↗</span>
+        </a>
         <button className="signout-button" type="button" onClick={onSignOut}>Sign out</button>
       </aside>
 
