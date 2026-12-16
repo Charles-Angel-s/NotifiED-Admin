@@ -1,5 +1,21 @@
 # NotifiED Portal
 
+## Super Admin setup
+
+Super Admins grant or revoke Admin access for existing accounts in **User Management**. Admins review proposals. Organizer access is independent of Admin access, so a user who already has Organizer access keeps it when Admin access changes.
+
+1. Apply [organizer-registration.sql](./organizer-registration.sql), then [super-admin-access.sql](./super-admin-access.sql) in the portal's Supabase SQL Editor. Confirm that the existing `public.admin` table accepts a new membership with the Auth user ID. The migration gives existing memberships access by default and uses the membership's current status for `public.is_admin()`.
+2. Create or select a verified account in **Authentication → Users**. Copy that account's user ID and run this once in the SQL Editor to assign Super Admin access.
+
+   ```sql
+   insert into portal_private.super_admin (user_id)
+   values ('REPLACE_WITH_AUTH_USER_UUID')
+   on conflict (user_id) do nothing;
+   ```
+
+3. Choose **Sign in as Super Admin** in the portal. Search for a verified user by their full email address and select **Grant Admin access**. Use **Current admins** to review or revoke grants. Super Admin membership provides access to User Management.
+4. In a test project, confirm that the promoted user can open the Admin workspace, then revoke Admin access and confirm that the user can no longer open it or submit a review. Before rollout, check that the project's review policies and functions use `public.is_admin()` for Admin access.
+
 ## Organizer signup
 
 The portal uses Supabase Auth and the existing `organizer` and `admin` tables. A student signs up with a valid email address and password, opens the confirmation link from their inbox, and signs in as Organizer. The portal activates the organizer membership through the database on the first verified sign-in.

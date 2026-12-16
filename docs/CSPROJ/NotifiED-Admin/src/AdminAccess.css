@@ -1,0 +1,122 @@
+.admin-access {
+  min-height: 100vh;
+}
+
+.admin-access__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px clamp(20px, 5vw, 72px);
+  background: var(--campus-primary);
+  color: #fff;
+}
+
+.admin-access__header > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-access__brand {
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.admin-access__brand > span {
+  color: var(--campus-accent);
+}
+
+.admin-access__email,
+.admin-access__list strong {
+  overflow-wrap: anywhere;
+}
+
+.admin-access__content {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: clamp(32px, 6vw, 72px) 20px;
+}
+
+.admin-access__content h1 {
+  margin: 0;
+  font-size: clamp(32px, 5vw, 48px);
+  letter-spacing: -0.04em;
+}
+
+.admin-access__description,
+.admin-access__list p {
+  color: var(--campus-muted);
+  line-height: 1.5;
+}
+
+.admin-access__search > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-access__search input {
+  min-width: 0;
+}
+
+.admin-access__search .submit-button {
+  margin-top: 0;
+  white-space: nowrap;
+}
+
+.admin-access__results {
+  margin-top: 32px;
+  padding: clamp(16px, 3vw, 24px);
+  border: 1px solid var(--campus-border);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.admin-access__results-header,
+.admin-access__list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-access__results-header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.admin-access__list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-access__list li {
+  padding: 14px 0;
+  border-top: 1px solid var(--campus-border);
+}
+
+.admin-access__list p {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.admin-access button:not(.submit-button) {
+  padding: 9px 12px;
+  border: 1px solid var(--campus-border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--campus-primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-access button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

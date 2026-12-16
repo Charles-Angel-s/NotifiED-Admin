@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { AdminAccess } from './AdminAccess'
 import { OrganizerRegistration } from './OrganizerRegistration'
 import { PasswordInput } from './PasswordInput'
 import {
@@ -14,6 +15,14 @@ import type { EventChangeRequest, PublishedEvent } from './EventChangeRequests'
 import './App.css'
 
 type DbRow = Record<string, any>
+
+const portalRoles = {
+  organizer: { title: 'Organizer', check: 'is_organizer' },
+  admin: { title: 'Admin', check: 'is_admin' },
+  super_admin: { title: 'Super Admin', check: 'is_super_admin' },
+}
+
+type PortalRole = keyof typeof portalRoles
 
 function relation(value: DbRow | DbRow[] | null | undefined): DbRow | undefined {
   return Array.isArray(value) ? value[0] : value ?? undefined
@@ -93,10 +102,11 @@ function ArrowIcon() {
 }
 
 function App() {
-  const [activeRole, setActiveRole] = useState<DemoRole | null>(null)
+  const [activeRole, setActiveRole] = useState<PortalRole | null>(null)
+  const workspaceRole = activeRole === 'super_admin' ? null : activeRole
   const [signedInEmail, setSignedInEmail] = useState('')
   const [reviewerName, setReviewerName] = useState('')
-  const [signInRole, setSignInRole] = useState<DemoRole | null>(null)
+  const [signInRole, setSignInRole] = useState<PortalRole | null>(null)
   const [registering, setRegistering] = useState(false)
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
@@ -282,7 +292,7 @@ function App() {
     }))
   }
 
-  function chooseRole(nextRole: DemoRole, email = '') {
+  function chooseRole(nextRole: PortalRole, email = '') {
     setRegistering(false)
     setLoginEmail(email)
     setLoginPassword('')
@@ -307,11 +317,12 @@ function App() {
 
       try {
         if (!data.user.email_confirmed_at) throw new Error('Verify your email before signing in.')
-        const { data: authorized, error: roleError } = await client.rpc(signInRole === 'admin' ? 'is_admin' : 'is_organizer')
+        const role = portalRoles[signInRole]
+        const { data: authorized, error: roleError } = await client.rpc(role.check)
         if (roleError) throw new Error('Could not check your portal access. Try again or contact the portal team.')
         if (authorized !== true) {
           if (signInRole !== 'organizer' || data.user.user_metadata?.registration_flow !== 'organizer') {
-            throw new Error(`This account does not have ${signInRole} access.`)
+            throw new Error(`This account does not have ${role.title} access.`)
           }
           // Activate the organizer membership on the first verified sign-in.
           const { error: activationError } = await client.rpc('activate_organizer_account')
@@ -324,6 +335,10 @@ function App() {
 
       const email = data.user.email ?? loginEmail.trim()
       setSignedInEmail(email)
+      if (signInRole === 'super_admin') {
+        setActiveRole(signInRole)
+        return
+      }
       setReviewerName(String(data.user.user_metadata?.full_name ?? data.user.user_metadata?.name ?? ''))
       setReviewDataError('')
       setSubmissions([])
@@ -800,7 +815,7 @@ function App() {
       p_request_id: requestId ?? null,
     })
     if (error) throw error
-    await loadReviewData(activeRole ?? 'organizer', signedInEmail)
+    await loadReviewData(workspaceRole ?? 'organizer', signedInEmail)
     if (!data) throw new Error('Request was saved but no request ID was returned.')
   }
 
@@ -811,7 +826,11 @@ function App() {
       p_review_reason: reason ?? null,
     })
     if (error) throw error
-    await loadReviewData(activeRole ?? 'admin', signedInEmail)
+    await loadReviewData(workspaceRole ?? 'admin', signedInEmail)
+  }
+
+  if (activeRole === 'super_admin') {
+    return <AdminAccess email={signedInEmail} onSignOut={returnToRoleSelection} />
   }
 
   if (activeRole) {
@@ -889,7 +908,7 @@ function App() {
           ) : signInRole ? (
             <>
               <button type="button" className="back-button form-back-button" disabled={signingIn} onClick={resetPortalForm}>Back to portal</button>
-              <h2 id="login-title">{signInRole === 'admin' ? 'Admin sign-in' : 'Organizer sign-in'}</h2>
+              <h2 id="login-title">{portalRoles[signInRole].title} sign-in</h2>
               <form className="login-form" onSubmit={signInAndOpenWorkspace}>
                 <label htmlFor="portal-email">Email address</label>
                 <input id="portal-email" type="email" autoComplete="username" required disabled={signingIn} value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} />
@@ -918,6 +937,14 @@ function App() {
                   <span className="role-card__copy">
                     <strong>Sign in as Admin</strong>
                     <span>Review and approve campus submissions</span>
+                  </span>
+                  <span className="role-card__arrow"><ArrowIcon /></span>
+                </button>
+                <button className="role-card" type="button" onClick={() => chooseRole('super_admin')}>
+                  <span className="role-card__icon role-card__icon--super-admin"><AdminIcon /></span>
+                  <span className="role-card__copy">
+                    <strong>Sign in as Super Admin</strong>
+                    <span>Grant or revoke Admin access</span>
                   </span>
                   <span className="role-card__arrow"><ArrowIcon /></span>
                 </button>
