@@ -78,6 +78,7 @@
   transition: background-color 150ms ease, border-color 150ms ease;
 }
 .role-card:hover { background: #f3f7fc; border-color: #9ab4d0; }
+.role-card, .back-button { text-decoration: none; }
 .role-card__icon, .role-card__arrow { display: grid; place-items: center; color: var(--campus-primary); }
 .role-card__icon { width: 42px; height: 42px; border-radius: 10px; background: var(--campus-primary-soft); }
 .role-card__icon--admin { background: #f8f1df; color: #784d12; }

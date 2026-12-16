@@ -11,7 +11,7 @@ import {
   type DemoSubmission,
   type SubmissionStatus,
 } from './Workspace'
-import { getSupabaseClient } from './supabase'
+import { getPortalRole, getSupabaseClient } from './supabase'
 import './App.css'
 
 type DbRow = Record<string, any>
@@ -133,8 +133,6 @@ const roleAccess = {
   super_admin: { label: 'Super Admin', rpc: 'is_super_admin' },
 } as const
 
-const portalRoleKey = (userId: string) => `notified:portal-role:${userId}`
-
 async function hasPortalRole(role: PortalRole) {
   const { data, error } = await getSupabaseClient().rpc(roleAccess[role].rpc)
   if (error) throw new Error('Could not check your portal access. Try again or contact the portal team.')
@@ -142,16 +140,16 @@ async function hasPortalRole(role: PortalRole) {
 }
 
 function App() {
-  const isSuperAdminPage = /^\/super-admin\/?$/.test(window.location.pathname)
+  const signInRole = getPortalRole()
+  const isSuperAdminPage = signInRole === 'super_admin'
   const authUserId = useRef<string | null | undefined>(undefined)
   const workspaceUserId = useRef<string | null>(null)
-  const [restoring, setRestoring] = useState(true)
+  const [restoring, setRestoring] = useState(Boolean(signInRole))
   const [activeRole, setActiveRole] = useState<PortalRole | null>(null)
   const [signedInEmail, setSignedInEmail] = useState('')
   const [reviewerName, setReviewerName] = useState('')
-  const [selectedRole, setSignInRole] = useState<DemoRole | null>(null)
-  const signInRole = isSuperAdminPage ? 'super_admin' : selectedRole
-  const [registering, setRegistering] = useState(false)
+  const [registering, setRegistering] = useState(() =>
+    signInRole === 'organizer' && new URLSearchParams(window.location.search).get('register') === '1')
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
   const [signingIn, setSigningIn] = useState(false)
@@ -368,7 +366,6 @@ function App() {
       if (isCurrent()) setReviewDataError(`Could not load the Supabase review queue: ${describeDatabaseError(error)}`)
     }
     if (!isCurrent()) return
-    window.localStorage.setItem(portalRoleKey(user.id), role)
     setActiveRole(role)
   }, [clearWorkspace, loadReviewData])
 
@@ -377,6 +374,7 @@ function App() {
     let unsubscribe: (() => void) | undefined
     async function restoreWorkspace() {
       try {
+        if (!signInRole || registering) return
         const client = getSupabaseClient()
         const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
           authUserId.current = session?.user.id ?? null
@@ -393,13 +391,7 @@ function App() {
         if (userError) throw userError
         if (!mounted || !user?.email_confirmed_at || user.id !== session.user.id) return
 
-        const savedRole = window.localStorage.getItem(portalRoleKey(user.id))
-        const preferred = savedRole === 'admin' ? 'admin' : 'organizer'
-        const fallback = preferred === 'admin' ? 'organizer' : 'admin'
-        const role = isSuperAdminPage
-          ? (await hasPortalRole('super_admin') ? 'super_admin' : null)
-          : (await hasPortalRole(preferred) ? preferred : await hasPortalRole(fallback) ? fallback : null)
-        if (role && mounted) await openWorkspace(user, role, () => mounted)
+        if (await hasPortalRole(signInRole) && mounted) await openWorkspace(user, signInRole, () => mounted)
       } catch (error) {
         if (mounted) setSignInError(describeDatabaseError(error))
       } finally {
@@ -411,14 +403,14 @@ function App() {
       mounted = false
       unsubscribe?.()
     }
-  }, [clearWorkspace, isSuperAdminPage, openWorkspace])
+  }, [clearWorkspace, openWorkspace, registering, signInRole])
 
-  function chooseRole(nextRole: DemoRole, email = '') {
+  function finishRegistration(email: string) {
+    window.history.replaceState(null, '', '?workspace=organizer')
     setRegistering(false)
     setLoginEmail(email)
     setLoginPassword('')
     setSignInError('')
-    setSignInRole(nextRole)
   }
 
   async function signInAndOpenWorkspace(event: FormEvent<HTMLFormElement>) {
@@ -466,12 +458,7 @@ function App() {
       return
     }
     clearWorkspace()
-    resetPortalForm()
-  }
-
-  function resetPortalForm() {
-    setRegistering(false)
-    setSignInRole(null)
+    setLoginEmail('')
     setLoginPassword('')
     setSignInError('')
   }
@@ -934,10 +921,11 @@ function App() {
       <section className="login-panel" id="home" aria-labelledby="login-title">
         <div className="login-content">
           {registering ? (
-            <OrganizerRegistration onBack={resetPortalForm} onSignIn={(email) => chooseRole('organizer', email)} />
+            <OrganizerRegistration onBack={() => window.location.assign('/')} onSignIn={finishRegistration} />
           ) : signInRole ? (
             <>
-              {!isSuperAdminPage && <button type="button" className="back-button form-back-button" disabled={signingIn} onClick={resetPortalForm}>Choose a workspace</button>}
+              {!isSuperAdminPage && <button type="button" className="back-button form-back-button" disabled={signingIn}
+                onClick={() => window.location.assign('/')}>Choose a workspace</button>}
               <h2 id="login-title">{roleAccess[signInRole].label} sign-in</h2>
               <p className="login-description">Enter the email and password for your portal account.</p>
               <form className="login-form" onSubmit={signInAndOpenWorkspace}>
@@ -956,25 +944,25 @@ function App() {
               {signInError && <p className="sign-in-error" role="alert">{signInError}</p>}
 
               <div className="role-options">
-                <button className="role-card" type="button" onClick={() => chooseRole('organizer')}>
+                <a className="role-card" href={`?workspace=organizer${window.location.hash}`}>
                   <span className="role-card__icon role-card__icon--organizer"><OrganizerIcon /></span>
                   <span className="role-card__copy">
                     <strong>Sign in as Organizer</strong>
                     <span>Submit events and organization updates</span>
                   </span>
                   <span className="role-card__arrow"><ArrowIcon /></span>
-                </button>
-                <button className="role-card" type="button" onClick={() => chooseRole('admin')}>
+                </a>
+                <a className="role-card" href={`?workspace=admin${window.location.hash}`}>
                   <span className="role-card__icon role-card__icon--admin"><AdminIcon /></span>
                   <span className="role-card__copy">
                     <strong>Sign in as Admin</strong>
                     <span>Review and approve campus submissions</span>
                   </span>
                   <span className="role-card__arrow"><ArrowIcon /></span>
-                </button>
+                </a>
               </div>
 
-              <button type="button" className="back-button" onClick={() => setRegistering(true)}>Register as an Organizer <ArrowIcon /></button>
+              <a className="back-button" href="?workspace=organizer&register=1">Register as an Organizer <ArrowIcon /></a>
             </>
           )}
         </div>
