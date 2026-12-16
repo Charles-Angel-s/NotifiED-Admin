@@ -40,11 +40,12 @@ begin
   )
   on conflict (dedupe_key) do nothing;
 
-  -- A cancellation or reschedule supersedes a reminder that has not been picked up.
+  -- Retire legacy reminders. The dispatcher validates newer jobs against the live schedule.
   update mobile_private.push_notification_queue q
   set sent_at = now(), last_error = 'Superseded by an event change'
   where q.sent_at is null and q.claimed_at is null
     and q.payload->>'kind' in ('event-reminder', 'registration-deadline')
+    and not (q.payload ? 'targetEpoch')
     and exists (
       select 1 from jsonb_to_recordset(new.content->'event_changes')
         incoming(id uuid, event_id text, changed_at timestamptz, title text)

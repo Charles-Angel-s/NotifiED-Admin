@@ -1,4 +1,5 @@
 import { useDialogFocus } from './useDialogFocus'
+import { DateTimePicker } from './DateTimePicker'
 import { EventManagement, type EventActionSelection } from './EventManagement'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
@@ -49,7 +50,7 @@ const eventInputFormatter = new Intl.DateTimeFormat('en-GB', {
 })
 
 function parseEventDateTime(value: string) {
-  // The form's datetime-local fields contain Manila wall times without an offset.
+  // The picker returns Manila wall time without an offset.
   return new Date(`${value}+08:00`)
 }
 
@@ -692,6 +693,11 @@ function NewSubmissionDialog({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFormError('')
+    if (kind === 'Event' && (!startDateTime || !endDateTime)) {
+      setFormError('Choose the start and end date and time.')
+      document.getElementById(startDateTime ? 'event-end' : 'event-start')?.focus()
+      return
+    }
     setIsSubmitting(true)
     try {
     if (kind === 'Event') {
@@ -1040,14 +1046,10 @@ function NewSubmissionDialog({
               <h3 className="form-section-heading">Event schedule</h3>
               <p className="field-help">All times are Manila time (UTC+8).</p>
               <div className="form-two-columns">
-                <div>
-                  <label htmlFor="event-start">Start date and time</label>
-                  <input id="event-start" type="datetime-local" value={startDateTime} onChange={(event) => { setStartDateTime(event.target.value); setFormError('') }} required />
-                </div>
-                <div>
-                  <label htmlFor="event-end">End date and time</label>
-                  <input id="event-end" type="datetime-local" value={endDateTime} onChange={(event) => { setEndDateTime(event.target.value); setFormError('') }} required />
-                </div>
+                <DateTimePicker id="event-start" label="Start date and time" value={startDateTime} required
+                  onChange={value => { setStartDateTime(value); setFormError('') }} />
+                <DateTimePicker id="event-end" label="End date and time" value={endDateTime} required referenceDate={startDateTime}
+                  onChange={value => { setEndDateTime(value); setFormError('') }} />
               </div>
 
               <div className="form-two-columns">
@@ -1055,10 +1057,9 @@ function NewSubmissionDialog({
                   <label htmlFor="event-capacity">Capacity <span className="optional-label">Optional</span></label>
                   <input id="event-capacity" type="number" min="1" value={capacity} onChange={(event) => setCapacity(event.target.value)} placeholder="Leave blank for unlimited" />
                 </div>
-                <div>
-                  <label htmlFor="registration-deadline">Registration deadline <span className="optional-label">Optional</span></label>
-                  <input id="registration-deadline" type="datetime-local" value={registrationDeadline} onChange={(event) => { setRegistrationDeadline(event.target.value); setFormError('') }} disabled={!registrationRequired} />
-                </div>
+                <DateTimePicker id="registration-deadline" label="Registration deadline" value={registrationDeadline}
+                  referenceDate={startDateTime} disabled={!registrationRequired}
+                  onChange={value => { setRegistrationDeadline(value); setFormError('') }} />
               </div>
               <label className="check-option registration-toggle">
                 <input type="checkbox" checked={registrationRequired} onChange={(event) => setRegistrationRequired(event.target.checked)} />

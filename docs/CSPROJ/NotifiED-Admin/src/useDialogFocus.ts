@@ -19,7 +19,7 @@ export function useDialogFocus(onDismiss: (() => void) | null) {
     panel.focus({ preventScroll: true })
 
     function handleKey(event: KeyboardEvent) {
-      if (!panel || event.defaultPrevented) return
+      if (!panel || event.defaultPrevented || !(event.target instanceof Node) || !panel.contains(event.target)) return
       if (event.key === 'Escape' && dismiss.current) {
         event.preventDefault()
         dismiss.current()
@@ -35,9 +35,10 @@ export function useDialogFocus(onDismiss: (() => void) | null) {
       }
     }
 
-    panel.addEventListener('keydown', handleKey)
+    // Let React controls inside the dialog handle the key before the dialog does.
+    document.addEventListener('keydown', handleKey)
     return () => {
-      panel.removeEventListener('keydown', handleKey)
+      document.removeEventListener('keydown', handleKey)
       document.body.style.overflow = previousOverflow
       if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus({ preventScroll: true })
     }

@@ -20,7 +20,7 @@ import ScreenSkeleton from '../components/ScreenSkeleton';
 import * as Notifications from 'expo-notifications';
 import { isPushNotificationsRegistered, registerPushNotifications, unregisterPushNotifications } from '../utils/pushNotifications';
 
-type NoticeKind = 'event' | 'followed-event' | 'organization' | 'organization-update' | 'event-reminder' | 'registration-deadline' | 'event-change';
+type NoticeKind = 'event' | 'followed-event' | 'organization' | 'organization-update' | 'event-reminder' | 'registration-deadline' | 'event-change' | 'registration-confirmed';
 type Notice = {
   id: string;
   kind: NoticeKind;
@@ -45,7 +45,8 @@ const STORAGE_PREFIX = 'notified:notification-read:v1:';
 const DISMISSED_PREFIX = 'notified:notification-dismissed:v1:';
 const UNREAD_COUNT_PREFIX = 'notified:notification-unread-count:v1:';
 const NOTICE_WINDOW_DAYS = 7;
-const REMINDER_WINDOW_HOURS = 24;
+const EVENT_REMINDER_MS = 30 * 60 * 1000;
+const DEADLINE_REMINDER_MS = 3 * 24 * 60 * 60 * 1000;
 
 function one<T>(value: Relation<T>): T | null {
   return Array.isArray(value) ? value[0] ?? null : value;
@@ -69,7 +70,7 @@ function relativeDate(value: string) {
 
 function notificationIcon(kind: NoticeKind) {
   if (kind === 'organization' || kind === 'organization-update') return 'organizations' as const;
-  if (kind === 'event-reminder' || kind === 'registration-deadline') return 'calendar' as const;
+  if (kind === 'event-reminder' || kind === 'registration-deadline' || kind === 'registration-confirmed') return 'calendar' as const;
   return 'event' as const;
 }
 
@@ -119,7 +120,7 @@ export default function NotificationScreen() {
 
       const now = new Date();
       const since = new Date(now.getTime() - NOTICE_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
-      const reminderUntil = new Date(now.getTime() + REMINDER_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
+      const deadlineUntil = new Date(now.getTime() + DEADLINE_REMINDER_MS).toISOString();
       const storageKey = `${STORAGE_PREFIX}${session.userId}`;
       const dismissedStorageKey = `${DISMISSED_PREFIX}${session.userId}`;
       const [storedReadIds, storedDismissedIds, followedResult, recentEventsResult, recentOrganizationsResult, registrationResult, savedResult, eventChangesResult] = await Promise.all([
@@ -130,7 +131,7 @@ export default function NotificationScreen() {
           .select('id,title,start_datetime,end_datetime,approved_at,venue,organizers')
           .eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(40),
         supabase.from('organizations').select('id,name,approved_at,updated_at').eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(30),
-        supabase.from('event_registration').select('event_id').eq('student_id', session.userId).eq('status', 'registered'),
+        supabase.from('event_registration').select('event_id,registered_at').eq('student_id', session.userId).eq('status', 'registered'),
         supabase.from('student_saved_events').select('event_id').eq('student_id', session.userId),
         supabase.rpc('my_event_change_notices'),
       ]);
@@ -231,37 +232,50 @@ export default function NotificationScreen() {
         }
       }
 
-      const registeredIds = [...new Set((registrationResult.data ?? []).map((row: any) => String(row.event_id)))];
+      const registrationByEvent = new Map((registrationResult.data ?? []).map(row => [String(row.event_id), String(row.registered_at)]));
+      const registeredIds = [...registrationByEvent.keys()];
       if (registeredIds.length) {
         const { data: registeredEvents, error: registeredEventsError } = await supabase.from('events')
-          .select('id,title,start_datetime,venue').eq('status', 'active').in('id', registeredIds)
-          .gte('start_datetime', now.toISOString()).lte('start_datetime', reminderUntil);
+          .select('id,title,start_datetime,venue').eq('status', 'active').in('id', registeredIds);
         if (registeredEventsError) throw registeredEventsError;
         for (const event of (registeredEvents ?? []) as Array<{ id: string; title: string; start_datetime: string; venue: Relation<{ name: string }> }>) {
+          const registeredAt = registrationByEvent.get(event.id);
+          if (registeredAt && Date.parse(registeredAt) >= Date.parse(since)) {
+            generated.push({
+              id: `registration-confirmed:${event.id}:${registeredAt}`,
+              kind: 'registration-confirmed',
+              title: 'Registration confirmed',
+              message: `You are registered for ${event.title}.`,
+              createdAt: registeredAt,
+              eventId: event.id,
+            });
+          }
+          const start = Date.parse(event.start_datetime);
+          if (start <= now.getTime() || start > now.getTime() + EVENT_REMINDER_MS) continue;
           generated.push({
-            id: `event-starting:${event.id}`,
+            id: `event-starting:${event.id}:${event.start_datetime}`,
             kind: 'event-reminder',
-            title: 'Your registered event is coming up',
+            title: 'Your event starts soon',
             message: `${event.title} · ${formatDate(event.start_datetime)}${one(event.venue)?.name ? ` · ${one(event.venue)?.name}` : ''}`,
-            createdAt: now.toISOString(),
+            createdAt: new Date(start - EVENT_REMINDER_MS).toISOString(),
             eventId: event.id,
           });
         }
       }
 
-      const savedIds = [...new Set((savedResult.data ?? []).map((row: any) => String(row.event_id)))];
+      const savedIds = (savedResult.data ?? []).map(row => String(row.event_id)).filter(id => !registrationByEvent.has(id));
       if (savedIds.length) {
         const { data: savedEvents, error: savedEventsError } = await supabase.from('events')
-          .select('id,title,start_datetime,registration_deadline').eq('status', 'active').in('id', savedIds)
-          .gte('registration_deadline', now.toISOString()).lte('registration_deadline', reminderUntil);
+          .select('id,title,registration_deadline').eq('status', 'active').eq('registration_required', true).in('id', savedIds)
+          .gt('registration_deadline', now.toISOString()).lte('registration_deadline', deadlineUntil);
         if (savedEventsError) throw savedEventsError;
-        for (const event of (savedEvents ?? []) as Array<{ id: string; title: string; start_datetime: string; registration_deadline: string }>) {
+        for (const event of (savedEvents ?? []) as Array<{ id: string; title: string; registration_deadline: string }>) {
           generated.push({
-            id: `registration-deadline:${event.id}`,
+            id: `registration-deadline:${event.id}:${event.registration_deadline}`,
             kind: 'registration-deadline',
             title: 'Registration closes soon for a saved event',
             message: `${event.title} · deadline ${formatDate(event.registration_deadline)}`,
-            createdAt: event.registration_deadline,
+            createdAt: new Date(Date.parse(event.registration_deadline) - DEADLINE_REMINDER_MS).toISOString(),
             eventId: event.id,
           });
         }

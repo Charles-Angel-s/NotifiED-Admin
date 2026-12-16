@@ -4,7 +4,7 @@ The mobile app is wired to register this installation's Expo push token, let the
 
 ## 1. Apply the database migration
 
-Run `push-notifications.sql` in the SQL Editor of the dedicated mobile Supabase project after the core ERD schema. It creates an owner-protected device-token table, a private delivery queue, and triggers for published campus events and organizations. A scheduled job queues reminders for registered events and saved events whose registration closes within 24 hours.
+Run `push-notifications.sql` in the SQL Editor of the dedicated mobile Supabase project after the core ERD schema. It creates an owner-protected device-token table, a private delivery queue, and triggers for published campus events, organizations, and registration confirmations. The script can be reapplied to update an existing installation. Apply `event-change-notices.sql` after the mobile catalog and push scripts to enable approved event changes and cancellations for registered students.
 
 The migration assumes the existing schema has `student`, `event`, `event_organizer`, `organization`, `event_registration`, `student_saved_events`, and `student_followed_organizations` with the columns used in the mobile app.
 
@@ -54,7 +54,10 @@ Install that APK, sign in, open Notifications, and tap **Enable**. Remote push r
 - An approved organization event notifies students; the message identifies a followed host when applicable.
 - A newly published organization notifies students with push enabled.
 - Profile changes notify students who follow that organization.
-- Registered event start and saved-event registration deadline reminders are sent when they fall within 24 hours.
+- Approved event edits, reschedules, and cancellations notify students registered at the time of the change.
+- Saved events with required registration get a reminder 3 days before the deadline for students who still need to register.
+- Registered students get a reminder 30 minutes before their event starts.
+- Successful registrations generate a confirmation. Time-based pushes are queued on the next dispatcher run after entering the reminder window.
 - Tapping an event or organization notification opens the relevant app destination.
 
 Remote push depends on the database migration, deployed function, scheduled job, and EAS FCM credentials. The app's existing in-app notification center remains available separately.

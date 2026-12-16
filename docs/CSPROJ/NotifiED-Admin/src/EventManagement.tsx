@@ -1,4 +1,5 @@
 import { useDialogFocus } from './useDialogFocus'
+import { DateTimePicker } from './DateTimePicker'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { getSupabaseClient } from './supabase'
 
@@ -39,7 +40,7 @@ type ChangeRequest = {
 type Venue = { id: number; name: string }
 
 const actions: Record<Action, string> = { edit: 'Edit', reschedule: 'Reschedule', cancel: 'Cancel event' }
-const fieldLabels: Partial<Record<keyof EventFields, string>> = {
+const fieldLabels = {
   title: 'Event name', description: 'Description', venue_id: 'Venue', venue_details: 'Venue details',
   start_datetime: 'Start', end_datetime: 'End', registration_deadline: 'Registration deadline',
   capacity: 'Capacity', contact_name: 'Contact name', contact_email: 'Contact email', status: 'Event status',
@@ -69,6 +70,7 @@ function ChangeDialog({ event, action, venues, onClose, onSubmitted }: {
   onSubmitted: () => void
 }) {
   const [draft, setDraft] = useState(event)
+  const [venueInput, setVenueInput] = useState<string>()
   const [reason, setReason] = useState('')
   const [requestId] = useState(() => crypto.randomUUID())
   const [error, setError] = useState('')
@@ -77,31 +79,63 @@ function ChangeDialog({ event, action, venues, onClose, onSubmitted }: {
   const update = <Key extends keyof EventFields>(key: Key, value: EventFields[Key]) =>
     setDraft(current => ({ ...current, [key]: value }))
   const effectiveDeadline = draft.registration_deadline
+  const currentVenueName = venues.find(venue => venue.id === event.venue_id)?.name ?? ''
+  const venueName = venueInput ?? currentVenueName
+  const venueChanged = venueName.trim().toLowerCase() !== currentVenueName.trim().toLowerCase()
   const changes: EventChanges = {}
-  for (const key of ['title', 'description', 'venue_id', 'venue_details', 'capacity',
+  for (const key of ['title', 'description', 'venue_details', 'capacity',
     'contact_name', 'contact_email', ...timeFields] as const) {
     if (draft[key] !== event[key]) Object.assign(changes, { [key]: draft[key] })
   }
-  const direct = action === 'edit' && Object.keys(changes).every(key => key === 'contact_name' || key === 'contact_email')
+  const direct = action === 'edit' && !venueChanged &&
+    Object.keys(changes).every(key => key === 'contact_name' || key === 'contact_email')
 
   async function submit(formEvent: FormEvent) {
     formEvent.preventDefault()
     if (saving) return
     setError('')
-    if (action !== 'cancel' && !Object.keys(changes).length) {
+    if (action === 'reschedule' && (!draft.start_datetime || !draft.end_datetime)) {
+      setError('Choose the start and end date and time.')
+      document.getElementById(draft.start_datetime ? 'end_datetime' : 'start_datetime')?.focus()
+      return
+    }
+    if (action !== 'cancel' && !venueName.trim()) {
+      setError('Enter a venue name.')
+      document.getElementById('change-venue')?.focus()
+      return
+    }
+    if (!reason.trim()) {
+      setError('Enter a reason for the change.')
+      return
+    }
+    if (action !== 'cancel' && !venueChanged && !Object.keys(changes).length) {
       setError('Make a change before submitting.')
       return
     }
-    if (action === 'reschedule' && (!draft.start_datetime || !draft.end_datetime ||
-      Date.parse(draft.end_datetime) <= Date.parse(draft.start_datetime) ||
+    if (action === 'reschedule' &&
+      Date.parse(draft.start_datetime) === Date.parse(event.start_datetime) &&
+      Date.parse(draft.end_datetime) === Date.parse(event.end_datetime)) {
+      setError('Choose a new start or end time.')
+      return
+    }
+    if (action === 'reschedule' && (Date.parse(draft.end_datetime) <= Date.parse(draft.start_datetime) ||
       (effectiveDeadline && Date.parse(effectiveDeadline) > Date.parse(draft.start_datetime)))) {
       setError('Check the start, end, and registration deadline.')
       return
     }
     setSaving(true)
     try {
-      const { error: submitError } = await getSupabaseClient().rpc('submit_event_change_request', {
-        p_event_id: event.id, p_proposed_changes: action === 'cancel' ? {} : changes,
+      const client = getSupabaseClient()
+      const proposedChanges = { ...changes }
+      if (action !== 'cancel' && venueChanged) {
+        const { data: venueId, error: venueError } = await client.rpc('get_or_create_event_venue', {
+          p_venue_name: venueName.trim(),
+        })
+        if (venueError) throw venueError
+        proposedChanges.venue_id = venueId
+      }
+      const { error: submitError } = await client.rpc('submit_event_change_request', {
+        p_event_id: event.id, p_proposed_changes: action === 'cancel' ? {} : proposedChanges,
         p_reason: reason.trim(), p_request_id: requestId, p_request_type: action,
       })
       if (submitError) throw submitError
@@ -138,22 +172,22 @@ function ChangeDialog({ event, action, venues, onClose, onSubmitted }: {
           </>}
           {action !== 'cancel' && <>
             <label htmlFor="change-venue">Venue</label>
-            <select id="change-venue" value={draft.venue_id} onChange={e => update('venue_id', Number(e.target.value))}>
-              {venues.map(venue => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
-            </select>
+            <input id="change-venue" list="change-venue-options" value={venueName}
+              placeholder="Type a venue name" required onChange={event => { setVenueInput(event.target.value); setError('') }} />
+            <datalist id="change-venue-options">
+              {venues.map(venue => <option key={venue.id} value={venue.name} />)}
+            </datalist>
           </>}
           {action === 'reschedule' && <>
             <p className="field-help">Times use Manila time (UTC+8).</p>
-            {timeFields.map(key => <div key={key}>
-              <label htmlFor={key}>{fieldLabels[key]}</label>
-              <input id={key} type="datetime-local" required={key !== 'registration_deadline'} value={inputDate(draft[key])}
-                onChange={e => {
-                  const value = e.target.value
-                  if (value) update(key, new Date(value + '+08:00').toISOString())
-                  else if (key === 'registration_deadline') update(key, null)
-                  else update(key, '')
-                }} />
-            </div>)}
+            {timeFields.map(key => <DateTimePicker key={key} id={key} label={fieldLabels[key]}
+              required={key !== 'registration_deadline'} value={inputDate(draft[key])} referenceDate={inputDate(draft.start_datetime)}
+              onChange={value => {
+                if (value) update(key, new Date(value + '+08:00').toISOString())
+                else if (key === 'registration_deadline') update(key, null)
+                else update(key, '')
+                setError('')
+              }} />)}
           </>}
           <p className="field-help">{action === 'cancel'
             ? 'Cancellation takes effect after approval. Registered students will see the reason.'

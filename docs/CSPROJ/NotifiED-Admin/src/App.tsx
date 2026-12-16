@@ -16,6 +16,39 @@ import './App.css'
 
 type DbRow = Record<string, any>
 
+async function loadPublishedEvents(submissionIds: string[]) {
+  if (!submissionIds.length) return new Map<string, DbRow>()
+  const { data, error } = await getSupabaseClient().from('events')
+    .select('id,submission_id,qr_token,title,description,venue:venues(name),venue_details,start_datetime,end_datetime,capacity,registration_required,registration_deadline,poster_url,contact_name,contact_email')
+    .in('submission_id', submissionIds)
+  if (error) throw error
+  return new Map<string, DbRow>((data ?? []).map(event => [event.submission_id, event]))
+}
+
+function withPublishedEvent(submission: DemoSubmission, event?: DbRow): DemoSubmission {
+  if (!event || !submission.eventDetails) return submission
+  return {
+    ...submission,
+    title: event.title,
+    description: event.description,
+    publishedEventId: event.id,
+    qrToken: event.qr_token,
+    eventDetails: {
+      ...submission.eventDetails,
+      venue: relation(event.venue)?.name ?? '',
+      venueDetails: event.venue_details ?? '',
+      startDateTime: event.start_datetime,
+      endDateTime: event.end_datetime,
+      capacity: event.capacity == null ? '' : String(event.capacity),
+      registrationRequired: event.registration_required,
+      registrationDeadline: event.registration_deadline ?? '',
+      posterUrl: event.poster_url ?? '',
+      contactName: event.contact_name,
+      contactEmail: event.contact_email,
+    },
+  }
+}
+
 function relation(value: DbRow | DbRow[] | null | undefined): DbRow | undefined {
   return Array.isArray(value) ? value[0] : value ?? undefined
 }
@@ -171,16 +204,8 @@ function App() {
     const approvedEventSubmissionIds = (eventResult.data ?? [])
       .filter((row: DbRow) => row.status === 'approved')
       .map((row: DbRow) => row.id as string)
-    let publishedEvents: DbRow[] = []
-    if (approvedEventSubmissionIds.length) {
-      const { data, error } = await client.from('events')
-        .select('id,submission_id,qr_token')
-        .in('submission_id', approvedEventSubmissionIds)
-      if (error) throw new Error(`Could not load event QR codes: ${describeDatabaseError(error)}`)
-      publishedEvents = data ?? []
-    }
+    const publishedEventBySubmission = await loadPublishedEvents(approvedEventSubmissionIds)
     if (!isCurrent()) return
-    const publishedEventBySubmission = new Map<string, DbRow>(publishedEvents.map((event) => [event.submission_id, event] as const))
 
     const categoryNames = new Map<number, string>((categoryResult.data ?? []).map((item: DbRow) => [item.id, item.name]))
     const schoolNames = new Map<number, string>((schoolResult.data ?? []).map((item: DbRow) => [item.id, item.code || item.name]))
@@ -215,7 +240,7 @@ function App() {
       })).filter((item: DbRow) => item.name)
       const hosting = associatedOrganizations.filter((item: DbRow) => item.role === 'host').map((item: DbRow) => item.name)
       const partners = associatedOrganizations.filter((item: DbRow) => item.role === 'partner').map((item: DbRow) => item.name)
-      return {
+      return withPublishedEvent({
         id: row.id,
         kind: 'Event',
         title: row.title,
@@ -226,8 +251,6 @@ function App() {
         status: reviewStatus(row),
         reviewNote: row.rejection_reason ?? undefined,
         reviewerName: row.reviewed_by_name ?? undefined,
-        publishedEventId: publishedEventBySubmission.get(row.id)?.id,
-        qrToken: publishedEventBySubmission.get(row.id)?.qr_token,
         eventDetails: {
           eventType: row.event_type,
           venue: relation(row.venue)?.name ?? '',
@@ -254,7 +277,7 @@ function App() {
             options: question.options ?? [],
           })),
         },
-      }
+      }, publishedEventBySubmission.get(row.id))
     })
     setSubmissions([...orgSubmissions, ...eventSubmissions].sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt)))
 
@@ -285,6 +308,40 @@ function App() {
       }
     }))
   }, [])
+
+  const approvedSubmissionIds = submissions
+    .filter(submission => submission.kind === 'Event' && submission.status === 'Approved')
+    .map(submission => submission.id).join(',')
+
+  useEffect(() => {
+    const userId = workspaceUserId.current
+    if (!activeRole || !userId || !approvedSubmissionIds) return
+    let active = true
+    let refreshing = false
+    async function refreshPublishedEvents() {
+      if (document.hidden || refreshing) return
+      refreshing = true
+      try {
+        const published = await loadPublishedEvents(approvedSubmissionIds.split(','))
+        if (active && workspaceUserId.current === userId) {
+          setSubmissions(current => current.map(submission => withPublishedEvent(submission, published.get(submission.id))))
+        }
+      } catch (error) {
+        console.warn('Could not refresh published events.', error)
+      } finally {
+        refreshing = false
+      }
+    }
+    const timer = window.setInterval(refreshPublishedEvents, 30_000)
+    window.addEventListener('focus', refreshPublishedEvents)
+    window.addEventListener('hashchange', refreshPublishedEvents)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshPublishedEvents)
+      window.removeEventListener('hashchange', refreshPublishedEvents)
+    }
+  }, [activeRole, approvedSubmissionIds])
 
   const clearWorkspace = useCallback(() => {
     workspaceUserId.current = null

@@ -1,0 +1,153 @@
+.date-time-picker > label {
+  display: block;
+  margin-bottom: 5px;
+}
+
+.date-time-trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 9px 12px;
+  border: 1px solid var(--campus-border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--campus-text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.date-time-trigger svg {
+  flex: none;
+  color: var(--campus-primary);
+}
+
+.date-time-trigger:hover:not(:disabled),
+.date-time-trigger[aria-expanded="true"] {
+  border-color: #5281b7;
+  background: #f7faff;
+}
+
+.date-time-trigger:disabled {
+  background: #f3f5f8;
+  color: var(--campus-muted);
+  cursor: not-allowed;
+}
+
+.date-time-panel {
+  width: 100%;
+  max-width: 360px;
+  margin-top: 8px;
+  padding: clamp(8px, 2vw, 14px);
+  border: 1px solid var(--campus-border);
+  border-radius: 13px;
+  background: #f8faff;
+}
+
+.date-time-month,
+.date-time-tools,
+.date-time-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.date-time-month {
+  margin-bottom: 6px;
+  color: var(--campus-text);
+  font-size: 14px;
+}
+
+.date-time-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  text-align: center;
+}
+
+.date-time-weekday {
+  padding: 5px 0;
+  color: var(--campus-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.date-time-day,
+.date-time-arrow,
+.date-time-link {
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--campus-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.date-time-arrow {
+  width: 38px;
+  border-color: var(--campus-border);
+  background: #fff;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.date-time-day[data-adjacent="true"] { color: var(--campus-muted); }
+.date-time-day[aria-current="date"] { border-color: #5281b7; }
+.date-time-day:hover,
+.date-time-arrow:hover,
+.date-time-link:hover { background: #e9f0fa; }
+
+.date-time-day[aria-pressed="true"] {
+  background: var(--campus-primary);
+  color: #fff;
+  font-weight: 700;
+}
+
+.date-time-tools { margin-top: 4px; }
+
+.date-time-link {
+  padding-inline: 9px;
+  color: var(--campus-primary);
+  font-weight: 650;
+}
+
+.date-time-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--campus-border);
+}
+
+.submission-form .date-time-fields label {
+  display: block;
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.submission-form .date-time-fields input,
+.submission-form .date-time-fields select {
+  min-height: 42px;
+  padding: 6px;
+  font-weight: 500;
+}
+
+.date-time-hint {
+  margin: 7px 0 0;
+  color: #9c2525;
+  font-size: 12px;
+}
+
+.date-time-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
