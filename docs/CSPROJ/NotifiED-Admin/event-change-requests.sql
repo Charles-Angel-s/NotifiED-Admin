@@ -144,10 +144,15 @@ begin
 end;
 $$;
 
+
 create or replace function public.review_event_change_request(
-  p_request_id uuid, p_decision text, p_review_reason text default null
+  p_request_id uuid,
+  p_decision text,
+  p_review_reason text default null
 ) returns void
-language plpgsql security definer set search_path = public
+language plpgsql
+security definer
+set search_path = public
 as $$
 declare
   r public.event_change_requests%rowtype;
@@ -161,15 +166,41 @@ declare
   v_registration_deadline timestamptz;
   v_value text;
 begin
-  if auth.uid() is null or not public.is_admin() then raise exception 'Admins only'; end if; -- role authorization integration point
-  if p_decision is null or p_decision not in ('approved', 'denied', 'needs_changes') then raise exception 'Invalid decision'; end if;
-  if p_decision <> 'approved' and nullif(trim(p_review_reason), '') is null then
+  -- Allow both regular Admins and Super Admins.
+  if auth.uid() is null
+     or not (public.is_admin() or public.is_super_admin()) then
+    raise exception 'Admins only';
+  end if;
+
+  if p_decision is null
+     or p_decision not in ('approved', 'denied', 'needs_changes') then
+    raise exception 'Invalid decision';
+  end if;
+
+  if p_decision <> 'approved'
+     and nullif(trim(p_review_reason), '') is null then
     raise exception 'A review reason is required';
   end if;
-  select * into r from public.event_change_requests where id = p_request_id for update;
-  if not found or r.status <> 'pending' then raise exception 'Request not found or not pending'; end if;
-  select * into e from public.events where id = r.event_id for update;
-  if not found then raise exception 'Event not found'; end if;
+
+  select *
+  into r
+  from public.event_change_requests
+  where id = p_request_id
+  for update;
+
+  if not found or r.status <> 'pending' then
+    raise exception 'Request not found or not pending';
+  end if;
+
+  select *
+  into e
+  from public.events
+  where id = r.event_id
+  for update;
+
+  if not found then
+    raise exception 'Event not found';
+  end if;
 
   if p_decision = 'approved' then
     v_title := coalesce(r.proposed_changes->>'title', e.title);
@@ -182,72 +213,135 @@ begin
 
     if r.proposed_changes ? 'start_datetime' then
       v_value := r.proposed_changes->>'start_datetime';
-      if v_value !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$' then raise exception 'Invalid start date/time format'; end if;
+      if v_value !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$' then
+        raise exception 'Invalid start date/time format';
+      end if;
       v_start := v_value::timestamptz;
     end if;
+
     if r.proposed_changes ? 'end_datetime' then
       v_value := r.proposed_changes->>'end_datetime';
-      if v_value !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$' then raise exception 'Invalid end date/time format'; end if;
+      if v_value !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$' then
+        raise exception 'Invalid end date/time format';
+      end if;
       v_end := v_value::timestamptz;
     end if;
-    if r.proposed_changes ? 'venue_id' then v_venue_id := (r.proposed_changes->>'venue_id')::smallint; end if;
+
+    if r.proposed_changes ? 'venue_id' then
+      v_venue_id := (r.proposed_changes->>'venue_id')::smallint;
+    end if;
+
     if r.proposed_changes ? 'venue_name' then
       if nullif(trim(r.proposed_changes->>'venue_name'), '') is null then
         raise exception 'Venue cannot be empty';
       end if;
-      perform pg_advisory_xact_lock(hashtextextended(lower(trim(r.proposed_changes->>'venue_name')), 0));
-      select id into v_venue_id from public.venues
-      where lower(name) = lower(trim(r.proposed_changes->>'venue_name')) order by id limit 1;
+
+      perform pg_advisory_xact_lock(
+        hashtextextended(lower(trim(r.proposed_changes->>'venue_name')), 0)
+      );
+
+      select id into v_venue_id
+      from public.venues
+      where lower(name) = lower(trim(r.proposed_changes->>'venue_name'))
+      order by id
+      limit 1;
+
       if v_venue_id is null then
-        insert into public.venues(name) values (trim(r.proposed_changes->>'venue_name')) returning id into v_venue_id;
+        insert into public.venues(name)
+        values (trim(r.proposed_changes->>'venue_name'))
+        returning id into v_venue_id;
       end if;
     end if;
-    if r.proposed_changes ? 'venue_details' then v_venue_details := nullif(trim(r.proposed_changes->>'venue_details'), ''); end if;
+
+    if r.proposed_changes ? 'venue_details' then
+      v_venue_details := nullif(trim(r.proposed_changes->>'venue_details'), '');
+    end if;
+
     if r.proposed_changes ? 'registration_deadline' then
       v_value := r.proposed_changes->>'registration_deadline';
-      if v_value is null or v_value = '' then v_registration_deadline := null;
+
+      if v_value is null or v_value = '' then
+        v_registration_deadline := null;
       else
-        if v_value !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$' then raise exception 'Invalid registration deadline format'; end if;
+        if v_value !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$' then
+          raise exception 'Invalid registration deadline format';
+        end if;
         v_registration_deadline := v_value::timestamptz;
       end if;
     end if;
-    if r.request_type <> 'cancel' and (nullif(trim(v_title), '') is null or nullif(trim(v_description), '') is null) then
+
+    if r.request_type <> 'cancel'
+       and (nullif(trim(v_title), '') is null
+       or nullif(trim(v_description), '') is null) then
       raise exception 'Title and description cannot be empty';
     end if;
-    if v_start is null or v_end is null or v_end <= v_start then raise exception 'End must be after start'; end if;
-    if (r.request_type = 'reschedule' or r.proposed_changes ? 'start_datetime' or r.proposed_changes ? 'end_datetime')
-       and v_start <= now() then raise exception 'An event cannot be rescheduled into the past'; end if;
-    if v_registration_deadline is not null and v_registration_deadline > v_start then
+
+    if v_start is null or v_end is null or v_end <= v_start then
+      raise exception 'End must be after start';
+    end if;
+
+    if (
+      r.request_type = 'reschedule'
+      or r.proposed_changes ? 'start_datetime'
+      or r.proposed_changes ? 'end_datetime'
+    ) and v_start <= now() then
+      raise exception 'An event cannot be rescheduled into the past';
+    end if;
+
+    if v_registration_deadline is not null
+       and v_registration_deadline > v_start then
       raise exception 'Registration deadline must be no later than the event start';
     end if;
+
     if r.request_type <> 'cancel' and v_venue_id is not null then
-      -- Serialize checks for the same venue so concurrent approvals cannot both
-      -- pass against a stale view and create an overlap.
       perform pg_advisory_xact_lock(852741, v_venue_id::integer);
+
       if exists (
-        select 1 from public.events other
-        where other.id <> e.id and other.status::text <> 'cancelled' and other.venue_id = v_venue_id
-          and other.start_datetime < v_end and other.end_datetime > v_start
-      ) then raise exception 'Venue conflicts with another event at that time'; end if;
+        select 1
+        from public.events other
+        where other.id <> e.id
+          and other.status::text <> 'cancelled'
+          and other.venue_id = v_venue_id
+          and other.start_datetime < v_end
+          and other.end_datetime > v_start
+      ) then
+        raise exception 'Venue conflicts with another event at that time';
+      end if;
     end if;
 
     if r.request_type = 'cancel' then
-      update public.events set status = 'cancelled' where id = e.id;
+      -- Only cancel the event. Do not delete or modify registrations.
+      update public.events
+      set status = 'cancelled'
+      where id = e.id;
     else
-      update public.events set
-        title = v_title, description = v_description,
-        start_datetime = v_start, end_datetime = v_end,
-        venue_id = v_venue_id, venue_details = v_venue_details,
+      update public.events
+      set
+        title = v_title,
+        description = v_description,
+        start_datetime = v_start,
+        end_datetime = v_end,
+        venue_id = v_venue_id,
+        venue_details = v_venue_details,
         registration_deadline = v_registration_deadline,
         contact_name = coalesce(r.proposed_changes->>'contact_name', contact_name),
         contact_email = coalesce(r.proposed_changes->>'contact_email', contact_email),
-        capacity = case when r.proposed_changes ? 'capacity' then nullif(r.proposed_changes->>'capacity', '')::integer else capacity end
+        capacity = case
+          when r.proposed_changes ? 'capacity'
+          then nullif(r.proposed_changes->>'capacity', '')::integer
+          else capacity
+        end
       where id = e.id;
     end if;
   end if;
+
   update public.event_change_requests
-  set status = p_decision, reviewer_id = auth.uid(),
-      review_reason = nullif(trim(p_review_reason), ''), reviewed_at = now(), updated_at = now()
+  set
+    status = p_decision,
+    reviewer_id = auth.uid(),
+    review_reason = nullif(trim(p_review_reason), ''),
+    reviewed_at = now(),
+    updated_at = now()
   where id = r.id;
 end;
 $$;
