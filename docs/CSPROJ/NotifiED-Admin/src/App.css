@@ -5,6 +5,58 @@
   background: var(--campus-bg);
 }
 
+.super-admin-theme {
+  --super-admin-yellow: #F4C744;
+  --campus-bg: #FFFAEB;
+  --campus-primary: #624504;
+  --campus-primary-soft: #FFF1C2;
+  --campus-accent: #754900;
+  --campus-text: #302307;
+  --campus-muted: #695731;
+  --campus-border: #E9D598;
+  background: var(--campus-bg);
+  color: var(--campus-text);
+}
+
+.super-admin-theme .welcome-panel {
+  background: radial-gradient(ellipse at 88% 14%, #FFE997, transparent 56%), var(--super-admin-yellow);
+}
+
+.super-admin-theme .brand,
+.super-admin-theme .welcome-copy h1,
+.super-admin-theme .welcome-copy__description,
+.super-admin-theme .welcome-footnote {
+  color: var(--campus-text);
+}
+
+.super-admin-theme .brand-mark,
+.super-admin-theme .campus-art__orbit,
+.super-admin-theme .welcome-panel::after {
+  border-color: rgba(98, 69, 4, 0.3);
+}
+
+.super-admin-theme .campus-art__spark--two,
+.super-admin-theme .login-description,
+.super-admin-theme .login-panel__caption,
+.super-admin-theme .login-footer,
+.super-admin-theme .password-toggle {
+  color: var(--campus-muted);
+}
+
+.super-admin-theme .status-dot {
+  background: var(--campus-accent);
+}
+
+.super-admin-theme .submit-button {
+  border-color: #C89213;
+  background: var(--super-admin-yellow);
+  color: var(--campus-text);
+}
+
+.super-admin-theme .submit-button:hover {
+  background: #EABB34;
+}
+
 .welcome-panel {
   position: relative;
   overflow: hidden;

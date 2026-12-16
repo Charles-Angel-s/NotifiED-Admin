@@ -81,7 +81,7 @@ export function AdminAccess({ email, onSignOut }: Props) {
   }
 
   return (
-    <main className="admin-access" aria-labelledby="admin-access-title">
+    <main className="admin-access super-admin-theme" aria-labelledby="admin-access-title">
       <header className="admin-access__header">
         <span className="admin-access__brand">Notifi<span>ED</span></span>
         <div>
