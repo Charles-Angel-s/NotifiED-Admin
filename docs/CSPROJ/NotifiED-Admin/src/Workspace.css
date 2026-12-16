@@ -1703,20 +1703,7 @@
 .workspace-nav__item:hover, .workspace-nav__item--active { color: #fff; background: #ffffff1e; }
 .workspace-nav__item--active { box-shadow: inset 3px 0 var(--campus-accent); }
 .nav-glyph { width: 19px; height: 19px; flex-shrink: 0; color: inherit; }
-.signout-button { min-height: 44px; margin-top: 0; padding: 8px 10px; font-size: 14px; color: #dce8f6; text-align: left; }
-.workspace-other-role {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  margin-top: auto;
-  padding: 8px 10px;
-  border-radius: 8px;
-  color: #dce8f6;
-  font-size: 14px;
-  text-decoration: none;
-}
-.workspace-other-role:hover { background: #ffffff12; color: #fff; }
+.signout-button { min-height: 44px; margin-top: auto; padding: 8px 10px; font-size: 14px; color: #dce8f6; text-align: left; }
 
 .workspace-topbar {
   min-height: 68px;
@@ -1901,7 +1888,6 @@
   .workspace-nav__item { min-width: 0; padding-inline: 7px; font-size: 13px; gap: 7px; }
   .workspace-nav__item .nav-glyph { display: block; width: 16px; height: 16px; }
   .signout-button { grid-column: 2; grid-row: 1; margin-top: 0; padding-inline: 7px; font-size: 13px; }
-  .workspace-other-role { grid-column: 1 / -1; font-size: 13px; padding-inline: 7px; }
   .workspace-content { padding-bottom: 40px; }
   .workspace-topbar { min-height: 53px; }
   .workspace-user__details { display: grid; }
