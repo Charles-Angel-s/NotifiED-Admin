@@ -1,7 +1,7 @@
+import { EventManagement, type EventActionSelection } from './EventManagement'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { getSupabaseClient } from './supabase'
-import { EventChangeRequests, type EventChangeRequest, type PublishedEvent } from './EventChangeRequests'
 import './Workspace.css'
 
 export type DemoRole = 'organizer' | 'admin'
@@ -221,13 +221,12 @@ export const starterOrganizations: DemoOrganization[] = [
 
 type WorkspaceProps = {
   role: DemoRole
+  userId: string
   email: string
   dataError: string
   submissions: DemoSubmission[]
   organizations: DemoOrganization[]
   organizationChangeRequests: DemoOrganizationChangeRequest[]
-  publishedEvents: PublishedEvent[]
-  eventChangeRequests: EventChangeRequest[]
   onSignOut: () => void
   onAddSubmission: (submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onResubmitOrganizationSubmission: (id: string, submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
@@ -235,8 +234,6 @@ type WorkspaceProps = {
   onReviewSubmission: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
   onAddOrganizationChangeRequest: (request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onReviewOrganizationChangeRequest: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
-  onSubmitEventChangeRequest: (eventId: string, type: EventChangeRequest['request_type'], changes: Record<string, unknown>, reason: string, requestId?: string) => Promise<void>
-  onReviewEventChangeRequest: (id: string, decision: 'approved' | 'denied' | 'needs_changes', reason?: string) => Promise<void>
   reviewerName: string
 }
 
@@ -297,14 +294,18 @@ function SubmissionCard({
   isAdmin,
   onReview,
   onEdit,
+  onManageEvent,
   defaultReviewerName,
 }: {
   submission: DemoSubmission
   isAdmin: boolean
   onEdit: (submission: DemoSubmission) => void
+  onManageEvent: (selection: EventActionSelection) => void
   defaultReviewerName: string
   onReview: WorkspaceProps['onReviewSubmission']
 }) {
+  const eventId = !isAdmin && submission.kind === 'Event' && submission.status === 'Approved'
+    ? submission.publishedEventId : undefined
   const [reviewChoice, setReviewChoice] = useState<'Denied' | 'Needs changes' | null>(null)
   const [reviewReason, setReviewReason] = useState('')
   const [reviewerName, setReviewerName] = useState(defaultReviewerName)
@@ -418,6 +419,13 @@ function SubmissionCard({
         )}
         {submission.reviewNote && (
           <div className="review-note"><strong>{submission.reviewerName ? `${submission.reviewerName}:` : 'Review note:'}</strong> {submission.reviewNote}</div>
+        )}
+        {eventId && (
+          <div className="review-actions">
+            <button className="button button--primary" type="button" onClick={() => onManageEvent({ eventId, action: 'edit' })}>Edit approved event</button>
+            <button className="button button--secondary" type="button" onClick={() => onManageEvent({ eventId, action: 'reschedule' })}>Reschedule</button>
+            <button className="button button--secondary" type="button" onClick={() => onManageEvent({ eventId, action: 'cancel' })}>Cancel event</button>
+          </div>
         )}
         {!isAdmin && submission.kind === 'Event' && submission.status === 'Approved' && submission.qrToken && (
           <section className="event-qr-card" aria-label={`QR code for ${submission.title}`}>
@@ -1554,14 +1562,13 @@ function OrganizationChangeCard({
 
 export function Workspace({
   role,
+  userId,
   email,
   dataError,
   reviewerName,
   submissions,
   organizations,
   organizationChangeRequests,
-  publishedEvents,
-  eventChangeRequests,
   onSignOut,
   onAddSubmission,
   onResubmitOrganizationSubmission,
@@ -1569,8 +1576,6 @@ export function Workspace({
   onReviewSubmission,
   onAddOrganizationChangeRequest,
   onReviewOrganizationChangeRequest,
-  onSubmitEventChangeRequest,
-  onReviewEventChangeRequest,
 }: WorkspaceProps) {
   const [filter, setFilter] = useState<Filter>(role === 'admin' ? 'Pending' : 'All')
   const [kindFilter, setKindFilter] = useState<SubmissionKindFilter>('All')
@@ -1578,6 +1583,8 @@ export function Workspace({
   const [editingSubmission, setEditingSubmission] = useState<DemoSubmission | undefined>()
   const [newSubmissionKind, setNewSubmissionKind] = useState<SubmissionKind>('Event')
   const [showOrganizationChangeDialog, setShowOrganizationChangeDialog] = useState(false)
+  const [eventActivity, setEventActivity] = useState(0)
+  const [eventAction, setEventAction] = useState<EventActionSelection | null>(null)
   const isAdmin = role === 'admin'
   const roleSubmissions = isAdmin ? submissions : submissions.filter((submission) => submission.submittedBy.toLowerCase() === email.toLowerCase())
   const roleChangeRequests = isAdmin ? organizationChangeRequests : organizationChangeRequests.filter((request) => request.submittedBy.toLowerCase() === email.toLowerCase())
@@ -1618,13 +1625,13 @@ export function Workspace({
             <span className="nav-glyph">≡</span> {isAdmin ? 'Review submissions' : 'My submissions'}
             {isAdmin && pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}
           </a>
+          <a className="workspace-nav__item" href="#event-management">
+            <span className="nav-glyph" aria-hidden="true">?</span> {isAdmin ? 'Event changes' : 'Manage events'}
+            {isAdmin && eventActivity > 0 && <span className="nav-count">{eventActivity}</span>}
+          </a>
           <a className="workspace-nav__item" href="#organization-changes">
             <span className="nav-glyph">↻</span> {isAdmin ? 'Organization updates' : 'Organization updates'}
             {isAdmin && pendingChangeCount > 0 && <span className="nav-count">{pendingChangeCount}</span>}
-          </a>
-          <a className="workspace-nav__item" href="#event-changes">
-            <span className="nav-glyph">↻</span> {isAdmin ? 'Event changes' : 'My event requests'}
-            {isAdmin && eventChangeRequests.filter((request) => request.status === 'pending').length > 0 && <span className="nav-count">{eventChangeRequests.filter((request) => request.status === 'pending').length}</span>}
           </a>
         </nav>
         <div className="sidebar-bottom">
@@ -1721,7 +1728,7 @@ export function Workspace({
             </div>
             <div className="submission-list">
               {visibleSubmissions.length ? visibleSubmissions.map((submission) => (
-                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} onEdit={startSubmissionEdit} defaultReviewerName={reviewerName} />
+                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} onEdit={startSubmissionEdit} onManageEvent={setEventAction} defaultReviewerName={reviewerName} />
               )) : (
                 <div className="empty-state">
                   <span>✳</span>
@@ -1731,6 +1738,9 @@ export function Workspace({
               )}
             </div>
           </section>
+
+          <EventManagement admin={isAdmin} userId={userId} selection={eventAction} onSelectionChange={setEventAction} onActivityChange={setEventActivity} eventIds={roleSubmissions.flatMap(submission =>
+            submission.status === 'Approved' && submission.publishedEventId ? [submission.publishedEventId] : [])} />
 
           <section className="submissions-section" id="organization-changes">
             <div className="submissions-section__heading">
@@ -1752,13 +1762,6 @@ export function Workspace({
               )}
             </div>
           </section>
-          <EventChangeRequests
-            isAdmin={isAdmin}
-            events={publishedEvents}
-            requests={eventChangeRequests}
-            onSubmit={onSubmitEventChangeRequest}
-            onReview={onReviewEventChangeRequest}
-          />
           <footer className="workspace-footer">NotifiED <span>·</span> Campus information hub</footer>
         </div>
       </section>

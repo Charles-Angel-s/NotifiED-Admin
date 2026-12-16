@@ -20,7 +20,7 @@ import ScreenSkeleton from '../components/ScreenSkeleton';
 import * as Notifications from 'expo-notifications';
 import { isPushNotificationsRegistered, registerPushNotifications, unregisterPushNotifications } from '../utils/pushNotifications';
 
-type NoticeKind = 'event' | 'followed-event' | 'organization' | 'organization-update' | 'event-reminder' | 'registration-deadline';
+type NoticeKind = 'event' | 'followed-event' | 'organization' | 'organization-update' | 'event-reminder' | 'registration-deadline' | 'event-change';
 type Notice = {
   id: string;
   kind: NoticeKind;
@@ -122,7 +122,7 @@ export default function NotificationScreen() {
       const reminderUntil = new Date(now.getTime() + REMINDER_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
       const storageKey = `${STORAGE_PREFIX}${session.userId}`;
       const dismissedStorageKey = `${DISMISSED_PREFIX}${session.userId}`;
-      const [storedReadIds, storedDismissedIds, followedResult, recentEventsResult, recentOrganizationsResult, registrationResult, savedResult] = await Promise.all([
+      const [storedReadIds, storedDismissedIds, followedResult, recentEventsResult, recentOrganizationsResult, registrationResult, savedResult, eventChangesResult] = await Promise.all([
         AsyncStorage.getItem(storageKey),
         AsyncStorage.getItem(dismissedStorageKey),
         supabase.from('student_followed_organizations').select('organization_id').eq('student_id', session.userId),
@@ -132,10 +132,15 @@ export default function NotificationScreen() {
         supabase.from('organizations').select('id,name,approved_at,updated_at').eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(30),
         supabase.from('event_registration').select('event_id').eq('student_id', session.userId).eq('status', 'registered'),
         supabase.from('student_saved_events').select('event_id').eq('student_id', session.userId),
+        supabase.rpc('my_event_change_notices'),
       ]);
 
       const failures = [followedResult.error, recentEventsResult.error, recentOrganizationsResult.error, registrationResult.error, savedResult.error].filter(Boolean);
       if (failures.length) throw failures[0];
+      if (eventChangesResult.error && eventChangesResult.error.code !== 'PGRST202') {
+        console.warn('Could not load event change notifications.', eventChangesResult.error);
+        setError('Some event change notifications could not be loaded.');
+      }
 
       let previouslyRead: string[] = [];
       try {
@@ -155,7 +160,16 @@ export default function NotificationScreen() {
       const followedIds = new Set((followedResult.data ?? []).map((row: any) => String(row.organization_id)));
       const recentEvents = (recentEventsResult.data ?? []) as unknown as EventNoticeRow[];
       const recentOrganizations = (recentOrganizationsResult.data ?? []) as Array<{ id: string; name: string; approved_at: string; updated_at: string }>;
-      const generated: Notice[] = [];
+      const generated: Notice[] = ((eventChangesResult.data ?? []) as Array<{
+        id: string; event_id: string; title: string; message: string; changed_at: string;
+      }>).map(change => ({
+        id: `event-change:${change.id}`,
+        kind: 'event-change',
+        title: change.title,
+        message: change.message,
+        createdAt: change.changed_at,
+        eventId: change.event_id,
+      }));
 
       for (const event of recentEvents) {
         const hostingOrganizations = (event.organizers ?? []).filter((row) =>

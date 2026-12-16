@@ -57,7 +57,7 @@ async function loadStudentNoticeSummaries(userClient: any, studentId: string): P
   const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const reminderUntil = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
   try {
-    const [followedResult, recentEventsResult, recentOrganizationsResult, registrationResult, savedResult] = await Promise.all([
+    const [followedResult, recentEventsResult, recentOrganizationsResult, registrationResult, savedResult, changeResult] = await Promise.all([
       userClient.from('student_followed_organizations').select('organization_id').eq('student_id', studentId),
       userClient.from('events')
         .select('id,title,start_datetime,approved_at,venue,organizers')
@@ -66,11 +66,16 @@ async function loadStudentNoticeSummaries(userClient: any, studentId: string): P
         .eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(30),
       userClient.from('event_registration').select('event_id').eq('student_id', studentId).eq('status', 'registered'),
       userClient.from('student_saved_events').select('event_id').eq('student_id', studentId),
+      userClient.rpc('my_event_change_notices'),
     ]);
     if ([followedResult.error, recentEventsResult.error, recentOrganizationsResult.error, registrationResult.error, savedResult.error].some(Boolean)) return null;
 
     const followedIds = new Set((followedResult.data ?? []).map((row: any) => String(row.organization_id)));
-    const summaries: NoticeSummary[] = [];
+    const summaries: NoticeSummary[] = ((changeResult.data ?? []) as {
+      title: string; message: string; changed_at: string;
+    }[]).map(change => ({
+      kind: 'event-change', title: change.title, message: change.message, created_at: change.changed_at,
+    }));
     for (const event of (recentEventsResult.data ?? []) as any[]) {
       const host = (event.organizers ?? []).find((row: any) => (row.organization_role ?? 'host') === 'host' && followedIds.has(String(row.organization_id)));
       const venue = related(event.venue)?.name;
