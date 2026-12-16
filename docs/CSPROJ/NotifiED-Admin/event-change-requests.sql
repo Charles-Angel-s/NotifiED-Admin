@@ -106,43 +106,115 @@ create index if not exists event_change_requests_status_created_idx
 create index if not exists event_change_requests_event_idx
   on public.event_change_requests(event_id, created_at desc);
 
-create or replace function public.submit_event_change_request(
-  p_event_id uuid, p_request_type text, p_proposed_changes jsonb, p_reason text,
-  p_request_id uuid default null
-) returns uuid
-language plpgsql security definer set search_path = public
-as $$
-declare
-  v_request_id uuid;
-begin
-  if auth.uid() is null or not public.is_organizer() then
-    raise exception 'Organizers only'; -- role authorization integration point
-  end if;
-  if p_request_type is null or p_request_type not in ('edit', 'reschedule', 'cancel') then raise exception 'Invalid request type'; end if;
-  if nullif(trim(p_reason), '') is null then raise exception 'A reason is required'; end if;
-  if not exists (
-    select 1 from public.events e join public.event_submissions s on s.id = e.submission_id
-    where e.id = p_event_id and s.submitted_by = auth.uid() and e.status::text in ('active', 'published')
-  ) then raise exception 'Published event not found or not owned by this organizer'; end if;
+CREATE OR REPLACE FUNCTION public.submit_event_change_request(
+    p_event_id uuid,
+    p_proposed_changes jsonb,
+    p_reason text,
+    p_request_id uuid,
+    p_request_type text
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SET search_path TO 'public'
+AS $function$
+DECLARE
+    v_request_id uuid;
+    v_user_id uuid;
+    v_cancel_label text;
+    v_proposed_status public.event_status;
+BEGIN
+    v_user_id := auth.uid();
 
-  if p_request_id is null then
-    insert into public.event_change_requests
-      (event_id, requested_by, request_type, proposed_changes, reason, status)
-    values (p_event_id, auth.uid(), p_request_type, coalesce(p_proposed_changes, '{}'::jsonb), trim(p_reason), 'pending')
-    returning id into v_request_id;
-  else
-    update public.event_change_requests
-    set request_type = p_request_type, proposed_changes = coalesce(p_proposed_changes, '{}'::jsonb),
-        reason = trim(p_reason), status = 'pending', reviewer_id = null, review_reason = null,
-        reviewed_at = null, updated_at = now()
-    where id = p_request_id and event_id = p_event_id and requested_by = auth.uid()
-      and status = 'needs_changes'
-    returning id into v_request_id;
-    if v_request_id is null then raise exception 'Only your requests needing changes can be revised'; end if;
-  end if;
-  return v_request_id;
-end;
-$$;
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM public.events WHERE id = p_event_id
+    ) THEN
+        RAISE EXCEPTION 'Event not found';
+    END IF;
+
+    IF p_request_type NOT IN ('cancel', 'edit', 'reschedule', 'update') THEN
+        RAISE EXCEPTION 'Invalid request type';
+    END IF;
+
+    IF p_proposed_changes IS NULL
+       OR jsonb_typeof(p_proposed_changes) <> 'object' THEN
+        RAISE EXCEPTION 'Invalid proposed changes';
+    END IF;
+
+    IF p_reason IS NULL OR btrim(p_reason) = '' THEN
+        RAISE EXCEPTION 'Request reason is required';
+    END IF;
+
+    IF p_request_type = 'cancel' THEN
+        SELECT e.enumlabel
+        INTO v_cancel_label
+        FROM pg_enum e
+        WHERE e.enumtypid = 'public.event_status'::regtype
+          AND lower(e.enumlabel) IN ('cancelled', 'canceled', 'cancel')
+        LIMIT 1;
+
+        IF v_cancel_label IS NULL THEN
+            RAISE EXCEPTION 'Cancellation status not found';
+        END IF;
+
+        v_proposed_status := v_cancel_label::public.event_status;
+    END IF;
+
+    v_request_id := COALESCE(p_request_id, gen_random_uuid());
+
+    IF EXISTS (
+        SELECT 1
+        FROM public.event_change_requests
+        WHERE id = v_request_id
+    ) THEN
+        RAISE EXCEPTION 'Request ID already exists';
+    END IF;
+
+    INSERT INTO public.event_change_requests (
+        id, event_id, submitted_by, proposed_title,
+        proposed_description, proposed_category_id,
+        proposed_venue_id, proposed_venue_details,
+        proposed_start_datetime, proposed_end_datetime,
+        proposed_capacity, proposed_registration_required,
+        proposed_registration_deadline, proposed_poster_url,
+        proposed_contact_name, proposed_contact_email,
+        proposed_status, status, request_type, request_reason,
+        submitted_at, created_at
+    )
+    VALUES (
+        v_request_id,
+        p_event_id,
+        v_user_id,
+        p_proposed_changes ->> 'title',
+        p_proposed_changes ->> 'description',
+        NULLIF(p_proposed_changes ->> 'category_id', '')::smallint,
+        NULLIF(p_proposed_changes ->> 'venue_id', '')::smallint,
+        p_proposed_changes ->> 'venue_details',
+        NULLIF(p_proposed_changes ->> 'start_datetime', '')::timestamptz,
+        NULLIF(p_proposed_changes ->> 'end_datetime', '')::timestamptz,
+        NULLIF(p_proposed_changes ->> 'capacity', '')::integer,
+        NULLIF(p_proposed_changes ->> 'registration_required', '')::boolean,
+        NULLIF(p_proposed_changes ->> 'registration_deadline', '')::timestamptz,
+        p_proposed_changes ->> 'poster_url',
+        p_proposed_changes ->> 'contact_name',
+        p_proposed_changes ->> 'contact_email',
+        CASE
+            WHEN p_request_type = 'cancel' THEN v_proposed_status
+            ELSE NULL
+        END,
+        'pending',
+        p_request_type,
+        p_reason,
+        now(),
+        now()
+    );
+
+    RETURN v_request_id;
+END;
+$function$;
 
 
 create or replace function public.review_event_change_request(
