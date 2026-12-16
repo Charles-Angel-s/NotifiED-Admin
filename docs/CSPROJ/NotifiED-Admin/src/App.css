@@ -508,11 +508,6 @@
   color: #9B741C;
 }
 
-.role-card__icon--super-admin {
-  background: #F0EAFE;
-  color: #5635A0;
-}
-
 .role-card__copy {
   display: grid;
   gap: 5px;

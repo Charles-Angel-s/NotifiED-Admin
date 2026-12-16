@@ -13,8 +13,9 @@ Super Admins grant or revoke Admin access for existing accounts in **User Manage
    on conflict (user_id) do nothing;
    ```
 
-3. Choose **Sign in as Super Admin** in the portal. Search for a verified user by their full email address and select **Grant Admin access**. Use **Current admins** to review or revoke grants. Super Admin membership provides access to User Management.
-4. In a test project, confirm that the promoted user can open the Admin workspace, then revoke Admin access and confirm that the user can no longer open it or submit a review. Before rollout, check that the project's review policies and functions use `public.is_admin()` for Admin access.
+3. Open `/super-admin` on the portal's domain and sign in with your Super Admin account. The deployed host must serve the portal's `index.html` for direct requests to `/super-admin`.
+4. In **User Management**, search for a verified user by their full email address and select **Grant Admin access**. Use **Current admins** to review or revoke grants.
+5. In a test project, confirm that Admin and Organizer accounts are denied on `/super-admin`. Confirm that the promoted user can open the Admin workspace, then revoke Admin access and confirm that the user can no longer open it or submit a review. Before rollout, check that the project's review policies and functions use `public.is_admin()` for Admin access.
 
 ## Organizer signup
 

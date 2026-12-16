@@ -102,11 +102,13 @@ function ArrowIcon() {
 }
 
 function App() {
+  const isSuperAdminPage = /^\/super-admin\/?$/.test(window.location.pathname)
   const [activeRole, setActiveRole] = useState<PortalRole | null>(null)
   const workspaceRole = activeRole === 'super_admin' ? null : activeRole
   const [signedInEmail, setSignedInEmail] = useState('')
   const [reviewerName, setReviewerName] = useState('')
-  const [signInRole, setSignInRole] = useState<PortalRole | null>(null)
+  const [selectedRole, setSelectedRole] = useState<DemoRole | null>(null)
+  const signInRole = isSuperAdminPage ? 'super_admin' : selectedRole
   const [registering, setRegistering] = useState(false)
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
@@ -292,12 +294,12 @@ function App() {
     }))
   }
 
-  function chooseRole(nextRole: PortalRole, email = '') {
+  function chooseRole(nextRole: DemoRole, email = '') {
     setRegistering(false)
     setLoginEmail(email)
     setLoginPassword('')
     setSignInError('')
-    setSignInRole(nextRole)
+    setSelectedRole(nextRole)
   }
 
   async function signInAndOpenWorkspace(event: FormEvent<HTMLFormElement>) {
@@ -368,7 +370,7 @@ function App() {
 
   function resetPortalForm() {
     setRegistering(false)
-    setSignInRole(null)
+    setSelectedRole(null)
     setLoginPassword('')
     setSignInError('')
   }
@@ -899,7 +901,7 @@ function App() {
       <section className="login-panel" id="home" aria-labelledby="login-title">
         <div className="login-panel__topline">
           <span className="demo-tag"><span /> CAMPUS PORTAL</span>
-          <span className="login-panel__caption">NotifiED Admin</span>
+          <span className="login-panel__caption">{isSuperAdminPage ? 'NotifiED Super Admin' : 'NotifiED Admin'}</span>
         </div>
 
         <div className="login-content">
@@ -907,7 +909,9 @@ function App() {
             <OrganizerRegistration onBack={resetPortalForm} onSignIn={(email) => chooseRole('organizer', email)} />
           ) : signInRole ? (
             <>
-              <button type="button" className="back-button form-back-button" disabled={signingIn} onClick={resetPortalForm}>Back to portal</button>
+              {!isSuperAdminPage && (
+                <button type="button" className="back-button form-back-button" disabled={signingIn} onClick={resetPortalForm}>Back to portal</button>
+              )}
               <h2 id="login-title">{portalRoles[signInRole].title} sign-in</h2>
               <form className="login-form" onSubmit={signInAndOpenWorkspace}>
                 <label htmlFor="portal-email">Email address</label>
@@ -937,14 +941,6 @@ function App() {
                   <span className="role-card__copy">
                     <strong>Sign in as Admin</strong>
                     <span>Review and approve campus submissions</span>
-                  </span>
-                  <span className="role-card__arrow"><ArrowIcon /></span>
-                </button>
-                <button className="role-card" type="button" onClick={() => chooseRole('super_admin')}>
-                  <span className="role-card__icon role-card__icon--super-admin"><AdminIcon /></span>
-                  <span className="role-card__copy">
-                    <strong>Sign in as Super Admin</strong>
-                    <span>Grant or revoke Admin access</span>
                   </span>
                   <span className="role-card__arrow"><ArrowIcon /></span>
                 </button>
