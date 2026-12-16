@@ -44,12 +44,21 @@ function displaySubmittedAt(value: string) {
 }
 
 function describeDatabaseError(error: unknown) {
-  if (error instanceof Error) return error.message
+  const isFetchFailure = (message: string) => /failed to fetch|network request failed|load failed/i.test(message)
+  if (error instanceof Error) {
+    if (isFetchFailure(error.message)) {
+      return 'Could not reach Supabase. Check your internet connection and project URL/status. If those are correct, check the browser console for a blocked or CORS request.'
+    }
+    return error.message
+  }
   if (error && typeof error === 'object') {
     const databaseError = error as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown }
     const parts = [databaseError.message, databaseError.details, databaseError.hint]
       .filter((part): part is string => typeof part === 'string' && part.length > 0)
     if (typeof databaseError.code === 'string' && databaseError.code) parts.push(`Code ${databaseError.code}`)
+    if (parts.some(isFetchFailure)) {
+      return 'Could not reach Supabase. Check your internet connection and project URL/status. If those are correct, check the browser console for a blocked or CORS request.'
+    }
     if (parts.length) return parts.join(' — ')
   }
   return String(error)
@@ -764,9 +773,9 @@ function App() {
       p_reason: reason,
       p_request_id: requestId ?? null,
     })
-    if (error) throw error
-    await loadReviewData(activeRole ?? 'organizer', signedInEmail)
+    if (error) throw new Error(describeDatabaseError(error))
     if (!data) throw new Error('Request was saved but no request ID was returned.')
+    await loadReviewData(activeRole ?? 'organizer', signedInEmail)
   }
 
   async function reviewEventChangeRequest(id: string, decision: 'approved' | 'denied' | 'needs_changes', reason?: string) {
@@ -775,7 +784,7 @@ function App() {
       p_decision: decision,
       p_review_reason: reason ?? null,
     })
-    if (error) throw error
+    if (error) throw new Error(describeDatabaseError(error))
     await loadReviewData(activeRole ?? 'admin', signedInEmail)
   }
 

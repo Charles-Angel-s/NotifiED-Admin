@@ -219,10 +219,18 @@ from public.event_change_requests where id = 'APPROVAL_REQUEST_UUID';
 
 ## 8. Cancellation preserves registrations
 
-Use EVENT_C_UUID, which has at least one registration. Record the registration count:
+Use EVENT_C_UUID, which has at least one registration. Snapshot every registration row before approval so the test verifies identity and details, not only the count:
 
 ```sql
-select count(*) from public.event_registrations where event_id = 'EVENT_C_UUID';
+create temp table m24_registration_snapshot as
+select id, event_id, student_id, status, registered_at, attendee_name,
+       attendee_student_number, attendee_email, attendee_program,
+       attendee_year_level, attendee_section
+from public.event_registrations
+where event_id = 'EVENT_C_UUID';
+
+select count(*) as registrations_before_cancellation
+from m24_registration_snapshot;
 ```
 
 As OWNER_UUID, submit a `cancel` request with an empty JSON object and a non-empty reason. Save its returned UUID as `CANCEL_REQUEST_UUID`:
@@ -240,8 +248,53 @@ As ADMIN_UUID, approve it and check:
 select set_config('request.jwt.claim.sub', 'ADMIN_UUID', false);
 select public.review_event_change_request('CANCEL_REQUEST_UUID', 'approved', null);
 select id, status from public.events where id = 'EVENT_C_UUID';
-select count(*) from public.event_registrations where event_id = 'EVENT_C_UUID';
+
+do $$
+declare
+  v_snapshot_count integer;
+  v_current_count integer;
+begin
+  select count(*) into v_snapshot_count from m24_registration_snapshot;
+  select count(*) into v_current_count
+  from public.event_registrations
+  where event_id = 'EVENT_C_UUID';
+
+  if v_snapshot_count <> v_current_count then
+    raise exception 'M2.4 failed: registration count changed from % to %',
+      v_snapshot_count, v_current_count;
+  end if;
+
+  if exists (
+    select id, event_id, student_id, status, registered_at, attendee_name,
+           attendee_student_number, attendee_email, attendee_program,
+           attendee_year_level, attendee_section
+    from m24_registration_snapshot
+    except
+    select id, event_id, student_id, status, registered_at, attendee_name,
+           attendee_student_number, attendee_email, attendee_program,
+           attendee_year_level, attendee_section
+    from public.event_registrations
+    where event_id = 'EVENT_C_UUID'
+  ) or exists (
+    select id, event_id, student_id, status, registered_at, attendee_name,
+           attendee_student_number, attendee_email, attendee_program,
+           attendee_year_level, attendee_section
+    from public.event_registrations
+    where event_id = 'EVENT_C_UUID'
+    except
+    select id, event_id, student_id, status, registered_at, attendee_name,
+           attendee_student_number, attendee_email, attendee_program,
+           attendee_year_level, attendee_section
+    from m24_registration_snapshot
+  ) then
+    raise exception 'M2.4 failed: registration rows changed or were replaced';
+  end if;
+end $$;
+
+select count(*) as registrations_after_cancellation
+from public.event_registrations
+where event_id = 'EVENT_C_UUID';
 ```
 
-**Expected:** the same event row exists with status `cancelled`, and the registration count is unchanged. The event change RPC has no registration-table writes.
+**Expected:** the same event row exists with status `cancelled`; the registration count is unchanged; and all registration IDs and stored fields match the snapshot. The event change RPC has no registration-table writes.
 
