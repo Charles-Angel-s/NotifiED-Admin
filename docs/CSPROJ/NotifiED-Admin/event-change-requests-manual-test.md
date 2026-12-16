@@ -1,5 +1,29 @@
 # Event change request RPC manual tests
 
+## Member implementation checklist
+
+Status reflects the repository implementation. “Done in code” means the behavior is present in the code; it does not mean it has been verified in staging.
+
+### Member 1 — Organizer event actions
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| [x] **M1.1** Edit, Reschedule, and Cancel appear only for published events | Done in code | Organizer actions are shown for events with `active` or `published` status. [EventChangeRequests.tsx](src/EventChangeRequests.tsx#L152) |
+| [x] **M1.2** Organizer sees proposed changes, request status, and reviewer’s reason | Done in code | Request cards show status and proposed values; the organizer’s reason is shown, and the reviewer’s reason appears after review. [EventChangeRequests.tsx](src/EventChangeRequests.tsx#L131) |
+
+### Member 2 — Admin review and database logic
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| [x] **M2.1** Exactly three decisions: Approve, Deny, Needs changes | Done in code | The SQL RPC accepts `approved`, `denied`, and `needs_changes`; the admin UI offers those decisions. [event-change-requests.sql](event-change-requests.sql#L165), [EventChangeRequests.tsx](src/EventChangeRequests.tsx#L136) |
+| [x] **M2.2** Server validates dates, deadlines, and venue conflicts | Done in SQL; staging not verified | Validates date formats, end after start, past reschedules, deadline no later than event start, and overlapping events at the same venue. [event-change-requests.sql](event-change-requests.sql#L210) |
+| [x] **M2.3** Approval keeps the same event ID | Done in SQL; staging not verified | Approval updates the existing event row using its ID. [event-change-requests.sql](event-change-requests.sql#L245) |
+| [ ] **M2.4** Cancellation preserves existing registrations | Partial; staging not verified | The cancellation RPC updates only the event status and has no registration writes. The registration-count check is documented below, but still needs to be run against a database. [event-change-requests.sql](event-change-requests.sql#L235) |
+
+### Remaining verification
+
+- [ ] Run the documented staging flow below, especially same-ID approval and cancellation registration-count checks. These actions update database records, so use a disposable staging project.
+
 Run this checklist against a disposable Supabase staging project after applying the core schema and `event-change-requests.sql`. These tests create request rows, update one event, and cancel another; do not point them at production data.
 
 ## Fixtures
