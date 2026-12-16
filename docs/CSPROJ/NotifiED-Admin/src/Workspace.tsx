@@ -1,7 +1,9 @@
+import { useDialogFocus } from './useDialogFocus'
+import { DateTimePicker } from './DateTimePicker'
+import { EventManagement, type EventActionSelection } from './EventManagement'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { getSupabaseClient } from './supabase'
-import { EventChangeRequests, type EventChangeRequest, type PublishedEvent } from './EventChangeRequests'
 import './Workspace.css'
 
 export type DemoRole = 'organizer' | 'admin'
@@ -48,7 +50,7 @@ const eventInputFormatter = new Intl.DateTimeFormat('en-GB', {
 })
 
 function parseEventDateTime(value: string) {
-  // The form's datetime-local fields contain Manila wall times without an offset.
+  // The picker returns Manila wall time without an offset.
   return new Date(`${value}+08:00`)
 }
 
@@ -221,13 +223,12 @@ export const starterOrganizations: DemoOrganization[] = [
 
 type WorkspaceProps = {
   role: DemoRole
+  userId: string
   email: string
   dataError: string
   submissions: DemoSubmission[]
   organizations: DemoOrganization[]
   organizationChangeRequests: DemoOrganizationChangeRequest[]
-  publishedEvents: PublishedEvent[]
-  eventChangeRequests: EventChangeRequest[]
   onSignOut: () => void
   onAddSubmission: (submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onResubmitOrganizationSubmission: (id: string, submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
@@ -235,8 +236,6 @@ type WorkspaceProps = {
   onReviewSubmission: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
   onAddOrganizationChangeRequest: (request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onReviewOrganizationChangeRequest: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
-  onSubmitEventChangeRequest: (eventId: string, type: EventChangeRequest['request_type'], changes: Record<string, unknown>, reason: string, requestId?: string) => Promise<void>
-  onReviewEventChangeRequest: (id: string, decision: 'approved' | 'denied' | 'needs_changes', reason?: string) => Promise<void>
   reviewerName: string
 }
 
@@ -297,14 +296,18 @@ function SubmissionCard({
   isAdmin,
   onReview,
   onEdit,
+  onManageEvent,
   defaultReviewerName,
 }: {
   submission: DemoSubmission
   isAdmin: boolean
   onEdit: (submission: DemoSubmission) => void
+  onManageEvent: (selection: EventActionSelection) => void
   defaultReviewerName: string
   onReview: WorkspaceProps['onReviewSubmission']
 }) {
+  const eventId = !isAdmin && submission.kind === 'Event' && submission.status === 'Approved'
+    ? submission.publishedEventId : undefined
   const [reviewChoice, setReviewChoice] = useState<'Denied' | 'Needs changes' | null>(null)
   const [reviewReason, setReviewReason] = useState('')
   const [reviewerName, setReviewerName] = useState(defaultReviewerName)
@@ -352,13 +355,13 @@ function SubmissionCard({
               <span><strong>Type</strong>{submission.eventDetails.eventType === 'organization' ? 'Organization' : 'General'}</span>
               <span><strong>Venue</strong>{submission.eventDetails.venue}</span>
               <span><strong>Start (Manila time)</strong>{formatEventDateTime(submission.eventDetails.startDateTime)}</span>
-              <span><strong>Contact</strong>{submission.eventDetails.contactName} · {submission.eventDetails.contactEmail}</span>
               <span><strong>Registration</strong>{submission.eventDetails.registrationRequired ? 'Required' : 'Not required'}</span>
               <span><strong>Audience</strong>{submission.eventDetails.eligiblePrograms.length || submission.eventDetails.eligibleYearLevels.length ? 'Selected programs / year levels' : 'Open to all APC students'}{submission.eventDetails.openToOutsiders ? ' + outsiders welcome' : ''}</span>
             </div>
             <details className="event-details-more">
               <summary>View full event details</summary>
               <dl>
+                <div><dt>Contact</dt><dd>{submission.eventDetails.contactName} · {submission.eventDetails.contactEmail}</dd></div>
                 <div><dt>Category</dt><dd>{submission.eventDetails.category || 'Not specified'}</dd></div>
                 <div><dt>{submission.eventDetails.eventType === 'general' ? 'Host name' : 'Hosting organization(s)'}</dt><dd>{submission.eventDetails.eventType === 'general' ? submission.organization : submission.eventDetails.organizations.join(', ') || 'Not specified'}</dd></div>
                 <div><dt>Partner organization(s)</dt><dd>{submission.eventDetails.partnerOrganizations.join(', ') || 'None listed'}</dd></div>
@@ -418,6 +421,13 @@ function SubmissionCard({
         )}
         {submission.reviewNote && (
           <div className="review-note"><strong>{submission.reviewerName ? `${submission.reviewerName}:` : 'Review note:'}</strong> {submission.reviewNote}</div>
+        )}
+        {eventId && (
+          <div className="review-actions">
+            <button className="button button--primary" type="button" onClick={() => onManageEvent({ eventId, action: 'edit' })}>Edit approved event</button>
+            <button className="button button--secondary" type="button" onClick={() => onManageEvent({ eventId, action: 'reschedule' })}>Reschedule</button>
+            <button className="button button--secondary" type="button" onClick={() => onManageEvent({ eventId, action: 'cancel' })}>Cancel event</button>
+          </div>
         )}
         {!isAdmin && submission.kind === 'Event' && submission.status === 'Approved' && submission.qrToken && (
           <section className="event-qr-card" aria-label={`QR code for ${submission.title}`}>
@@ -683,6 +693,11 @@ function NewSubmissionDialog({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFormError('')
+    if (kind === 'Event' && (!startDateTime || !endDateTime)) {
+      setFormError('Choose the start and end date and time.')
+      document.getElementById(startDateTime ? 'event-end' : 'event-start')?.focus()
+      return
+    }
     setIsSubmitting(true)
     try {
     if (kind === 'Event') {
@@ -813,15 +828,17 @@ function NewSubmissionDialog({
     }
   }
 
+  const dialogRef = useDialogFocus(isSubmitting ? null : onClose)
+
   return (
-    <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section className="submission-dialog" role="dialog" aria-modal="true" aria-labelledby="new-submission-title">
+    <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (!isSubmitting && event.target === event.currentTarget) onClose() }}>
+      <section className="submission-dialog" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="new-submission-title">
         <div className="dialog-heading">
           <div>
             <p className="eyebrow">ORGANIZER WORKSPACE</p>
             <h2 id="new-submission-title">{editingSubmission ? kind === 'Event' ? 'Revise event submission' : 'Revise organization proposal' : kind === 'Event' ? 'New event submission' : 'New organization proposal'}</h2>
           </div>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="Close form">×</button>
+          <button className="icon-button" type="button" onClick={onClose} disabled={isSubmitting} aria-label="Close form">×</button>
         </div>
         <p className="dialog-intro">{editingSubmission ? 'Update the requested details and send this submission back to the review queue.' : kind === 'Event' ? 'Enter the event details for campus review. You can track its status in your workspace.' : 'Share your organization details with the campus review team.'}</p>
         {editingSubmission?.reviewNote && <div className="review-note"><strong>{editingSubmission.reviewerName ? `${editingSubmission.reviewerName} requested changes:` : 'Admin requested changes:'}</strong> {editingSubmission.reviewNote}</div>}
@@ -981,26 +998,28 @@ function NewSubmissionDialog({
                 <fieldset className="choice-fieldset">
                   <legend>Hosting organization(s)</legend>
                   <p className="field-help">Choose at least one. Multiple organizations can co-host.</p>
-                  {organizations.map((item) => (
+                  <div className="organization-choice-list">{organizations.map((item) => (
                     <label className="check-option" key={item.id}>
                       <input type="checkbox" checked={selectedOrganizations.includes(item.fields.name)} onChange={() => toggleHostingOrganization(item.fields.name)} />
                       <span>{item.fields.name}</span>
                     </label>
-                  ))}
+                  ))}</div>
                 </fieldset>
               )}
 
-              <fieldset className="choice-fieldset">
-                <legend>Partner organization(s) <span className="optional-label">Optional</span></legend>
+              <details className="optional-choices">
+                <summary>Partner organizations {selectedPartnerOrganizations.length > 0 ? `(${selectedPartnerOrganizations.length} selected)` : <span className="optional-label">Optional</span>}</summary>
+              <fieldset className="choice-fieldset" aria-label="Partner organizations">
                 <p className="field-help">Choose any organizations partnering with this event.</p>
-                {organizations.filter((item) => !selectedOrganizations.includes(item.fields.name)).map((item) => (
+                <div className="organization-choice-list">{organizations.filter((item) => !selectedOrganizations.includes(item.fields.name)).map((item) => (
                   <label className="check-option" key={item.id}>
                     <input type="checkbox" checked={selectedPartnerOrganizations.includes(item.fields.name)} onChange={() => toggleStringChoice(item.fields.name, selectedPartnerOrganizations, setSelectedPartnerOrganizations)} />
                     <span>{item.fields.name}</span>
                   </label>
-                ))}
+                ))}</div>
                 {!organizations.length && <span className="field-help">No approved organizations are available.</span>}
               </fieldset>
+              </details>
 
               <label htmlFor="event-description">Event description</label>
               <textarea id="event-description" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Describe the event for students and reviewers." rows={4} required />
@@ -1024,16 +1043,13 @@ function NewSubmissionDialog({
               <label htmlFor="venue-details">Venue details <span className="optional-label">Optional</span></label>
               <input id="venue-details" value={venueDetails} onChange={(event) => setVenueDetails(event.target.value)} placeholder="Room, building, or meeting point" />
 
-              <p className="field-help">Event times and registration deadlines use Manila time (UTC+8).</p>
+              <h3 className="form-section-heading">Event schedule</h3>
+              <p className="field-help">All times are Manila time (UTC+8).</p>
               <div className="form-two-columns">
-                <div>
-                  <label htmlFor="event-start">Start date and time</label>
-                  <input id="event-start" type="datetime-local" value={startDateTime} onChange={(event) => { setStartDateTime(event.target.value); setFormError('') }} required />
-                </div>
-                <div>
-                  <label htmlFor="event-end">End date and time</label>
-                  <input id="event-end" type="datetime-local" value={endDateTime} onChange={(event) => { setEndDateTime(event.target.value); setFormError('') }} required />
-                </div>
+                <DateTimePicker id="event-start" label="Start date and time" value={startDateTime} required
+                  onChange={value => { setStartDateTime(value); setFormError('') }} />
+                <DateTimePicker id="event-end" label="End date and time" value={endDateTime} required referenceDate={startDateTime}
+                  onChange={value => { setEndDateTime(value); setFormError('') }} />
               </div>
 
               <div className="form-two-columns">
@@ -1041,10 +1057,9 @@ function NewSubmissionDialog({
                   <label htmlFor="event-capacity">Capacity <span className="optional-label">Optional</span></label>
                   <input id="event-capacity" type="number" min="1" value={capacity} onChange={(event) => setCapacity(event.target.value)} placeholder="Leave blank for unlimited" />
                 </div>
-                <div>
-                  <label htmlFor="registration-deadline">Registration deadline <span className="optional-label">Optional</span></label>
-                  <input id="registration-deadline" type="datetime-local" value={registrationDeadline} onChange={(event) => { setRegistrationDeadline(event.target.value); setFormError('') }} disabled={!registrationRequired} />
-                </div>
+                <DateTimePicker id="registration-deadline" label="Registration deadline" value={registrationDeadline}
+                  referenceDate={startDateTime} disabled={!registrationRequired}
+                  onChange={value => { setRegistrationDeadline(value); setFormError('') }} />
               </div>
               <label className="check-option registration-toggle">
                 <input type="checkbox" checked={registrationRequired} onChange={(event) => setRegistrationRequired(event.target.checked)} />
@@ -1109,6 +1124,7 @@ function NewSubmissionDialog({
                 {registrationQuestions.length >= 10 && <p className="field-help">You can add up to 10 additional questions.</p>}
               </fieldset>
 
+              <h3 className="form-section-heading">Poster and contact details</h3>
               <label htmlFor="event-poster">Event poster/photo <span className="optional-label">Optional</span></label>
               <input
                 id="event-poster"
@@ -1335,9 +1351,11 @@ function OrganizationChangeDialog({
     }
   }
 
+  const dialogRef = useDialogFocus(onClose)
+
   return (
     <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section className="submission-dialog" role="dialog" aria-modal="true" aria-labelledby="organization-change-title">
+      <section className="submission-dialog" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="organization-change-title">
         <div className="dialog-heading">
           <div>
             <p className="eyebrow">ORGANIZER WORKSPACE</p>
@@ -1552,16 +1570,30 @@ function OrganizationChangeCard({
   )
 }
 
+type WorkspaceSection = 'overview' | 'submissions' | 'event-management' | 'organization-changes'
+
+function currentWorkspaceSection(): WorkspaceSection {
+  const hash = window.location.hash.slice(1)
+  if (hash === 'submissions' || hash === 'event-management' || hash === 'organization-changes') return hash
+  return 'overview'
+}
+
+const workspaceIcons: Record<WorkspaceSection, string> = {
+  overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  submissions: 'M6 3h9l3 3v15H6z M9 10h6 M9 14h6 M9 18h4',
+  'event-management': 'M4 6h16v14H4z M8 3v6 M16 3v6 M4 11h16 M8 15h3 M14 15h2',
+  'organization-changes': 'M3 21V9l9-5 9 5v12 M8 21v-5h8v5 M8 11h1 M15 11h1',
+}
+
 export function Workspace({
   role,
+  userId,
   email,
   dataError,
   reviewerName,
   submissions,
   organizations,
   organizationChangeRequests,
-  publishedEvents,
-  eventChangeRequests,
   onSignOut,
   onAddSubmission,
   onResubmitOrganizationSubmission,
@@ -1569,15 +1601,17 @@ export function Workspace({
   onReviewSubmission,
   onAddOrganizationChangeRequest,
   onReviewOrganizationChangeRequest,
-  onSubmitEventChangeRequest,
-  onReviewEventChangeRequest,
 }: WorkspaceProps) {
   const [filter, setFilter] = useState<Filter>(role === 'admin' ? 'Pending' : 'All')
+  const [section, setSection] = useState(currentWorkspaceSection)
+  const [search, setSearch] = useState('')
   const [kindFilter, setKindFilter] = useState<SubmissionKindFilter>('All')
   const [showNewSubmission, setShowNewSubmission] = useState(false)
   const [editingSubmission, setEditingSubmission] = useState<DemoSubmission | undefined>()
   const [newSubmissionKind, setNewSubmissionKind] = useState<SubmissionKind>('Event')
   const [showOrganizationChangeDialog, setShowOrganizationChangeDialog] = useState(false)
+  const [eventActivity, setEventActivity] = useState(0)
+  const [eventAction, setEventAction] = useState<EventActionSelection | null>(null)
   const isAdmin = role === 'admin'
   const roleSubmissions = isAdmin ? submissions : submissions.filter((submission) => submission.submittedBy.toLowerCase() === email.toLowerCase())
   const roleChangeRequests = isAdmin ? organizationChangeRequests : organizationChangeRequests.filter((request) => request.submittedBy.toLowerCase() === email.toLowerCase())
@@ -1587,14 +1621,40 @@ export function Workspace({
   const approvedCount = roleSubmissions.filter((submission) => submission.status === 'Approved').length
   const changesCount = roleSubmissions.filter((submission) => submission.status === 'Needs changes').length
 
+  const searchText = search.trim().toLowerCase()
   const visibleSubmissions = useMemo(() => {
     return roleSubmissions.filter((submission) =>
       (filter === 'All' || submission.status === filter)
-      && (kindFilter === 'All' || submission.kind === kindFilter),
+      && (kindFilter === 'All' || submission.kind === kindFilter)
+      && (!searchText || [submission.title, submission.organization, submission.description]
+        .some((value) => value.toLowerCase().includes(searchText))),
     )
-  }, [filter, kindFilter, roleSubmissions])
+  }, [filter, kindFilter, roleSubmissions, searchText])
+
+  const links: Array<{ section: WorkspaceSection; label: string; count?: number }> = [
+    { section: 'overview', label: 'Overview' },
+    { section: 'submissions', label: isAdmin ? 'Review submissions' : 'My submissions', count: isAdmin ? pendingCount : undefined },
+    { section: 'event-management', label: isAdmin ? 'Event changes' : 'Manage events', count: isAdmin ? eventActivity : undefined },
+    { section: 'organization-changes', label: 'Organization updates', count: isAdmin ? pendingChangeCount : undefined },
+  ]
+  const sectionTitle = links.find((link) => link.section === section)?.label ?? 'Overview'
+
+  useEffect(() => {
+    function onNavigate() {
+      setSection(currentWorkspaceSection())
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', onNavigate)
+    return () => window.removeEventListener('hashchange', onNavigate)
+  }, [])
 
   const filters: Filter[] = isAdmin ? ['Pending', 'Approved', 'Needs changes', 'Denied', 'All'] : ['All', 'Pending', 'Approved', 'Needs changes', 'Denied']
+
+  function setSubmissionView(next: Filter) {
+    setFilter(next)
+    setKindFilter('All')
+    setSearch('')
+  }
 
   function startSubmissionEdit(submission: DemoSubmission) {
     setEditingSubmission(submission)
@@ -1605,103 +1665,85 @@ export function Workspace({
   return (
     <main className="workspace-shell">
       <aside className="workspace-sidebar">
-        <a className="workspace-brand" href="#workspace" aria-label="NotifiED workspace">
-          <span className="workspace-brand__mark"><i /><i /><i /></span>
+        <a className="workspace-brand" href="#overview" aria-label="NotifiED overview">
+          <span className="workspace-brand__mark" aria-hidden="true"><i /><i /><i /></span>
           <span>Notifi<span>ED</span></span>
         </a>
-        <div className="workspace-nav-label">WORKSPACE</div>
         <nav className="workspace-nav" aria-label="Main navigation">
-          <a className="workspace-nav__item workspace-nav__item--active" href="#overview">
-            <span className="nav-glyph">▦</span> Overview
-          </a>
-          <a className="workspace-nav__item" href="#submissions">
-            <span className="nav-glyph">≡</span> {isAdmin ? 'Review submissions' : 'My submissions'}
-            {isAdmin && pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}
-          </a>
-          <a className="workspace-nav__item" href="#organization-changes">
-            <span className="nav-glyph">↻</span> {isAdmin ? 'Organization updates' : 'Organization updates'}
-            {isAdmin && pendingChangeCount > 0 && <span className="nav-count">{pendingChangeCount}</span>}
-          </a>
-          <a className="workspace-nav__item" href="#event-changes">
-            <span className="nav-glyph">↻</span> {isAdmin ? 'Event changes' : 'My event requests'}
-            {isAdmin && eventChangeRequests.filter((request) => request.status === 'pending').length > 0 && <span className="nav-count">{eventChangeRequests.filter((request) => request.status === 'pending').length}</span>}
-          </a>
+          {links.map((link) => (
+            <a key={link.section} className={`workspace-nav__item${section === link.section ? ' workspace-nav__item--active' : ''}`}
+              aria-current={section === link.section ? 'page' : undefined} href={`#${link.section}`}>
+              <svg className="nav-glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={workspaceIcons[link.section]} /></svg>
+              <span>{link.label}</span>
+              {Boolean(link.count) && <span className="nav-count">{link.count}</span>}
+            </a>
+          ))}
         </nav>
-        <div className="sidebar-bottom">
-          <div className="sidebar-help">
-            <span className="sidebar-help__icon">✳</span>
-            <strong>{isAdmin ? 'Review with care' : 'Your ideas matter'}</strong>
-            <p>{isAdmin ? 'Every approval helps keep campus information reliable.' : 'Your submissions help keep campus life up to date.'}</p>
-          </div>
-          <button className="signout-button" type="button" onClick={onSignOut}>
-            <span aria-hidden="true">↪</span> Sign out
-          </button>
-        </div>
+        <button className="signout-button" type="button" onClick={onSignOut}>Sign out</button>
       </aside>
 
       <section className="workspace-main" id="overview">
         <header className="workspace-topbar">
-          <div className="breadcrumb">NotifiED <span>/</span> {isAdmin ? 'Admin' : 'Organizer'} workspace</div>
+          <div className="breadcrumb">{isAdmin ? 'Admin workspace' : 'Organizer workspace'}</div>
           <div className="workspace-user">
-            <span className="workspace-user__avatar">{isAdmin ? 'A' : 'O'}</span>
+            <span className="workspace-user__avatar" aria-hidden="true">{shortName(email).charAt(0).toUpperCase()}</span>
             <span className="workspace-user__details"><strong>{shortName(email)}</strong><small>{isAdmin ? 'Administrator' : 'Organizer'}</small></span>
-            <span className="workspace-user__chevron">⌄</span>
           </div>
         </header>
 
         <div className="workspace-content">
           <div className="workspace-heading">
             <div>
-              <p className="eyebrow">{isAdmin ? 'CAMPUS REVIEW DESK' : 'ORGANIZER PORTAL'}</p>
-              <h1>{isAdmin ? 'Review submissions' : `Welcome, ${shortName(email).split(' ')[0]}`}</h1>
-              <p className="workspace-subtitle">
-                {isAdmin ? 'Review proposals from campus organizers and keep the directory current.' : 'Share organization details and events with the campus community.'}
-              </p>
+              <h1>{section === 'overview' && !isAdmin ? `Welcome, ${shortName(email).split(' ')[0]}` : sectionTitle}</h1>
+              {section === 'overview' && <p className="workspace-subtitle">
+                {isAdmin ? 'See what needs review across the campus portal.' : 'Track your proposals and manage published events.'}
+              </p>}
             </div>
             {!isAdmin && (
               <div className="workspace-heading__actions">
+                <button className="button button--primary new-submission-button" type="button" onClick={() => { setEditingSubmission(undefined); setNewSubmissionKind('Event'); setShowNewSubmission(true) }}>Submit an event</button>
                 <button className="button button--secondary new-submission-button" type="button" onClick={() => setShowOrganizationChangeDialog(true)}>Propose organization update</button>
                 <button className="button button--secondary new-submission-button" type="button" onClick={() => { setEditingSubmission(undefined); setNewSubmissionKind('Organization'); setShowNewSubmission(true) }}>Create a new organization</button>
-                <button className="button button--primary new-submission-button" type="button" onClick={() => { setEditingSubmission(undefined); setNewSubmissionKind('Event'); setShowNewSubmission(true) }}><span>＋</span> Submit an event</button>
               </div>
             )}
           </div>
 
-          <div className="demo-banner"><span className="demo-banner__spark">✳</span><span><strong>Demo workspace</strong> — review decisions are saved to Supabase.</span></div>
           {dataError && <div className="form-error" role="alert">Could not load the review queue: {dataError}</div>}
 
-          <div className="stat-grid">
-            <article className="stat-card stat-card--featured">
-              <span className="stat-card__label">{isAdmin ? 'Waiting for review' : 'Total submissions'}</span>
-              <strong>{isAdmin ? pendingCount + pendingChangeCount : roleSubmissions.length}</strong>
-              <span className="stat-card__foot">{isAdmin ? 'Submissions and organization updates' : 'Across your submissions'}</span>
-              <span className="stat-card__decoration">{isAdmin ? '◎' : '↗'}</span>
-            </article>
-            <article className="stat-card">
-              <span className="stat-card__label">Approved</span>
-              <strong>{approvedCount}</strong>
-              <span className="stat-card__foot">Ready for the campus app</span>
-              <span className="stat-card__decoration stat-card__decoration--green">✓</span>
-            </article>
-            <article className="stat-card">
-              <span className="stat-card__label">Needs changes</span>
-              <strong>{changesCount}</strong>
-              <span className="stat-card__foot">Returned to organizers</span>
-              <span className="stat-card__decoration stat-card__decoration--gold">↻</span>
-            </article>
-          </div>
+          {section === 'overview' && <>
+            <div className="stat-grid">
+              <a className="stat-card stat-card--featured" href="#submissions" onClick={() => setSubmissionView(isAdmin ? 'Pending' : 'All')}>
+                <span className="stat-card__label">{isAdmin ? 'Submissions to review' : 'Total submissions'}</span>
+                <strong>{isAdmin ? pendingCount : roleSubmissions.length}</strong>
+              </a>
+              <a className="stat-card" href="#submissions" onClick={() => setSubmissionView('Approved')}>
+                <span className="stat-card__label">Approved</span>
+                <strong>{approvedCount}</strong>
+              </a>
+              <a className="stat-card" href="#submissions" onClick={() => setSubmissionView('Needs changes')}>
+                <span className="stat-card__label">Needs changes</span>
+                <strong>{changesCount}</strong>
+              </a>
+            </div>
+            <div className="workspace-shortcuts" aria-label="Workspace shortcuts">
+              {links.slice(1).map((link) => <a key={link.section} href={`#${link.section}`}>
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"
+                  strokeLinecap="round" strokeLinejoin="round"><path d={workspaceIcons[link.section]} /></svg>
+                <strong>{link.label}</strong>
+                {Boolean(link.count) && <span>{link.count}</span>}
+              </a>)}
+            </div>
+          </>}
 
-          <section className="submissions-section" id="submissions">
-            <div className="submissions-section__heading">
-              <div>
-                <h2>{isAdmin ? 'Submission queue' : 'Your submissions'}</h2>
-                <p>{isAdmin ? 'Check the details before approving or requesting changes.' : 'Follow each proposal from submission through review.'}</p>
-              </div>
-              <span className="result-count">{visibleSubmissions.length} {visibleSubmissions.length === 1 ? 'item' : 'items'}</span>
+          <section className="submissions-section" id="submissions" aria-label="Submissions" hidden={section !== 'submissions'}>
+            <div className="submission-toolbar">
+              <input type="search" aria-label="Search submissions" placeholder="Search submissions" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <span className="result-count" aria-live="polite">{visibleSubmissions.length} {visibleSubmissions.length === 1 ? 'submission' : 'submissions'}</span>
             </div>
             <div className="filter-row" role="group" aria-label="Filter submissions">
               {filters.map((item) => (
-                <button key={item} className={`filter-chip${filter === item ? ' filter-chip--active' : ''}`} type="button" onClick={() => setFilter(item)}>
+                <button key={item} className={`filter-chip${filter === item ? ' filter-chip--active' : ''}`} type="button" aria-pressed={filter === item} onClick={() => setFilter(item)}>
                   {item === 'Needs changes' ? 'Needs changes' : item}
                   {item === 'Pending' && <span>{pendingCount}</span>}
                 </button>
@@ -1713,7 +1755,7 @@ export function Workspace({
                 {(['All', 'Organization', 'Event'] as SubmissionKindFilter[]).map((item) => {
                   const count = item === 'All' ? roleSubmissions.length : roleSubmissions.filter((submission) => submission.kind === item).length
                   const label = item === 'All' ? 'All types' : item === 'Organization' ? 'Organizations' : 'Events'
-                  return <button key={item} className={`filter-chip${kindFilter === item ? ' filter-chip--active' : ''}`} type="button" onClick={() => setKindFilter(item)}>
+                  return <button key={item} className={`filter-chip${kindFilter === item ? ' filter-chip--active' : ''}`} type="button" aria-pressed={kindFilter === item} onClick={() => setKindFilter(item)}>
                     {label}<span>{count}</span>
                   </button>
                 })}
@@ -1721,21 +1763,22 @@ export function Workspace({
             </div>
             <div className="submission-list">
               {visibleSubmissions.length ? visibleSubmissions.map((submission) => (
-                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} onEdit={startSubmissionEdit} defaultReviewerName={reviewerName} />
+                <SubmissionCard key={submission.id} submission={submission} isAdmin={isAdmin} onReview={onReviewSubmission} onEdit={startSubmissionEdit} onManageEvent={setEventAction} defaultReviewerName={reviewerName} />
               )) : (
                 <div className="empty-state">
-                  <span>✳</span>
-                  <strong>No submissions here yet</strong>
-                  <p>{isAdmin ? 'There are no items in this review category.' : 'New proposals will appear here after you send them for review.'}</p>
+                  <strong>{searchText ? 'No matching submissions' : 'No submissions here yet'}</strong>
+                  <p>{searchText ? 'Try a different title or organization name.' : 'Submissions matching these filters will appear here.'}</p>
                 </div>
               )}
             </div>
           </section>
 
-          <section className="submissions-section" id="organization-changes">
+          <EventManagement visible={section === 'event-management'} admin={isAdmin} userId={userId} selection={eventAction} onSelectionChange={setEventAction} onActivityChange={setEventActivity} eventIds={roleSubmissions.flatMap(submission =>
+            submission.status === 'Approved' && submission.publishedEventId ? [submission.publishedEventId] : [])} />
+
+          <section className="submissions-section" id="organization-changes" hidden={section !== 'organization-changes'}>
             <div className="submissions-section__heading">
               <div>
-                <h2>{isAdmin ? 'Organization update requests' : 'Your organization update requests'}</h2>
                 <p>{isAdmin ? 'Review proposed changes before they are applied to an approved organization.' : 'Track changes you have proposed to approved organizations.'}</p>
               </div>
               <span className="result-count">{roleChangeRequests.length} {roleChangeRequests.length === 1 ? 'request' : 'requests'}</span>
@@ -1745,21 +1788,12 @@ export function Workspace({
                 <OrganizationChangeCard key={request.id} request={request} isAdmin={isAdmin} onReview={onReviewOrganizationChangeRequest} defaultReviewerName={reviewerName} />
               )) : (
                 <div className="empty-state">
-                  <span>↻</span>
                   <strong>No organization update requests</strong>
                   <p>{isAdmin ? 'Organizer proposals for approved organizations will appear here.' : 'Use “Propose organization update” to suggest a change to an approved organization.'}</p>
                 </div>
               )}
             </div>
           </section>
-          <EventChangeRequests
-            isAdmin={isAdmin}
-            events={publishedEvents}
-            requests={eventChangeRequests}
-            onSubmit={onSubmitEventChangeRequest}
-            onReview={onReviewEventChangeRequest}
-          />
-          <footer className="workspace-footer">NotifiED <span>·</span> Campus information hub</footer>
         </div>
       </section>
 

@@ -94,6 +94,7 @@ function registrationClosed(event: EventRow) {
 }
 
 function eligibilityMessage(event: EventRow, student: StudentProfile | null) {
+  if (event.status === 'cancelled') return 'This event was cancelled.';
   if (!student) return 'Complete your student profile before registering.';
   if (event.eligible_programs.length && !event.eligible_programs.includes(student.program_code)) {
     return 'This event is limited to selected programs, and your program is not included.';
@@ -255,6 +256,7 @@ export default function EventsScreen() {
       setStudent(null);
     }
 
+    setSelectedEvent(current => current ? hydratedEvents.find(event => event.id === current.id) ?? null : null);
     setRegistrations(Object.fromEntries(registrationsData.map((row: any) => [row.event_id, row.status])));
     setFollowedOrganizationIds((followedResult.data ?? []).map((row: any) => row.organization_id));
     setSavedEventIds(savedData.map((row: any) => row.event_id));
@@ -262,19 +264,9 @@ export default function EventsScreen() {
     setRefreshing(false);
   }, []);
 
-  useEffect(() => { void loadEvents(); }, [loadEvents]);
-
   useFocusEffect(useCallback(() => {
-    let active = true;
-    void (async () => {
-      const session = await getSession();
-      if (!session?.userId) return;
-      const { data, error: followedError } = await supabase.from('student_followed_organizations')
-        .select('organization_id').eq('student_id', session.userId);
-      if (active && !followedError) setFollowedOrganizationIds((data ?? []).map((row: any) => row.organization_id));
-    })();
-    return () => { active = false; };
-  }, []));
+    void loadEvents();
+  }, [loadEvents]));
 
   async function handleScannedQr(data: string) {
     if (scannedRef.current) return;
@@ -432,7 +424,7 @@ export default function EventsScreen() {
         <View style={styles.cardMetaRow}>
           <View style={styles.categoryLabelRow}>{featured ? <><Icon name="sparkle" size={13} color={colors.warning} /><Text style={styles.featuredLabel}>Featured · </Text></> : null}<Text style={styles.categoryLabel}>{one(event.category)?.name ?? 'Campus event'}</Text></View>
           <View style={styles.cardActions}>
-            {registered ? <Text style={styles.registeredBadge}>Registered</Text> : null}
+            {event.status === 'cancelled' ? <Text style={styles.pastBadge}>Cancelled</Text> : registered ? <Text style={styles.registeredBadge}>Registered</Text> : null}
             <TouchableOpacity style={styles.saveButton} disabled={savingSavedEventId === event.id} onPress={() => void toggleSavedEvent(event)} accessibilityRole="button" accessibilityLabel={saved ? `Remove ${event.title} from saved events` : `Save ${event.title}`}>
               <Icon name="star" size={19} color={saved ? colors.warning : colors.textMuted} filled={saved} />
             </TouchableOpacity>
@@ -447,7 +439,7 @@ export default function EventsScreen() {
           <Text style={styles.openDetails}>View details  ›</Text>
         </TouchableOpacity>
         {isPast ? <Text style={styles.pastBadge}>Past event</Text> : null}
-        {registered ? <Text style={styles.registrationNote}>Your place is reserved</Text> : !isPast && event.registration_required ? <Text style={[styles.registrationNote, closed && styles.closedNote]}>{closed ? 'Registration closed' : 'Registration required'}</Text> : !isPast ? <Text style={styles.registrationNote}>No registration required</Text> : null}
+        {event.status === 'cancelled' ? null : registered ? <Text style={styles.registrationNote}>Your place is reserved</Text> : !isPast && event.registration_required ? <Text style={[styles.registrationNote, closed && styles.closedNote]}>{closed ? 'Registration closed' : 'Registration required'}</Text> : !isPast ? <Text style={styles.registrationNote}>No registration required</Text> : null}
       </View>
     </View>;
   }
@@ -543,14 +535,14 @@ export default function EventsScreen() {
                 <View style={styles.statusCheck}>{registrations[selectedEvent.id] === 'registered' ? <Icon name="check" size={18} color={colors.success} /> : <View style={styles.statusOpenMark} />}</View>
                 <View style={styles.statusCopy}>
                   <Text style={styles.statusLabel}>Registration status</Text>
-                  <Text style={[styles.statusValue, registrations[selectedEvent.id] === 'registered' && styles.statusRegistered]}>{registrations[selectedEvent.id] === 'registered' ? 'Registered' : selectedEvent.registration_required ? (cachedEventsOnly ? 'Unavailable offline' : selectedRegistrationError ? 'Closed' : 'Open') : 'Not required'}</Text>
-                  <Text style={styles.statusHint}>{selectedEvent.registration_deadline ? `Closes ${formatDateTime(selectedEvent.registration_deadline)}` : selectedEvent.registration_required ? 'Register before the event starts' : 'You can attend without registering'}</Text>
+                  <Text style={[styles.statusValue, registrations[selectedEvent.id] === 'registered' && styles.statusRegistered]}>{selectedEvent.status === 'cancelled' ? 'Event cancelled' : registrations[selectedEvent.id] === 'registered' ? 'Registered' : selectedEvent.registration_required ? (cachedEventsOnly ? 'Unavailable offline' : selectedRegistrationError ? 'Closed' : 'Open') : 'Not required'}</Text>
+                  <Text style={styles.statusHint}>{selectedEvent.status === 'cancelled' ? 'Booking history is retained.' : selectedEvent.registration_deadline ? `Closes ${formatDateTime(selectedEvent.registration_deadline)}` : selectedEvent.registration_required ? 'Register before the event starts' : 'You can attend without registering'}</Text>
                 </View>
-                {selectedEvent.capacity !== null ? <View style={styles.slotsCopy}><Text style={styles.statusLabel}>Slots available</Text><Text style={styles.slotsValue}>{Math.max(0, selectedEvent.capacity - selectedEvent.registered_count)} / {selectedEvent.capacity}</Text></View> : null}
+                {selectedEvent.status !== 'cancelled' && selectedEvent.capacity !== null ? <View style={styles.slotsCopy}><Text style={styles.statusLabel}>Slots available</Text><Text style={styles.slotsValue}>{Math.max(0, selectedEvent.capacity - selectedEvent.registered_count)} / {selectedEvent.capacity}</Text></View> : null}
               </View>
 
               {selectedEvent.contact_name || selectedEvent.contact_email ? <View style={styles.detailPanel}><Text style={styles.sectionTitle}>Event contact</Text>{selectedEvent.contact_name ? <Text style={styles.bodyText}>{selectedEvent.contact_name}</Text> : null}{selectedEvent.contact_email ? <TouchableOpacity onPress={() => void Linking.openURL(`mailto:${selectedEvent.contact_email}`)}><Text style={styles.linkText}>{selectedEvent.contact_email}</Text></TouchableOpacity> : null}</View> : null}
-              {selectedEvent.registration_required && registrations[selectedEvent.id] === 'registered' ? <View style={styles.successBox}><Text style={styles.successText}>You’re registered for this event.</Text></View> : null}
+              {selectedEvent.status !== 'cancelled' && registrations[selectedEvent.id] === 'registered' ? <View style={styles.successBox}><Text style={styles.successText}>You’re registered for this event.</Text></View> : null}
             </> : <>
               <Text style={styles.detailTitle}>{selectedEvent.title}</Text>
               <Text style={styles.bodyText}>Your saved details are filled in below. Review and edit your registration details before confirming.</Text>
@@ -571,7 +563,7 @@ export default function EventsScreen() {
               <TouchableOpacity style={styles.secondaryButton} onPress={() => setShowRegistrationReview(false)}><Text style={styles.secondaryButtonText}>Back to event</Text></TouchableOpacity>
             </>}
           </ScrollView>
-          {!showRegistrationReview && selectedEvent.registration_required && registrations[selectedEvent.id] !== 'registered' ? <View style={styles.modalFooter}>
+          {!showRegistrationReview && selectedEvent.status !== 'cancelled' && selectedEvent.registration_required && registrations[selectedEvent.id] !== 'registered' ? <View style={styles.modalFooter}>
             {selectedRegistrationError ? <Text style={styles.footerError}>{selectedRegistrationError}</Text> : null}
             <TouchableOpacity disabled={!!selectedRegistrationError} style={[styles.primaryButton, styles.footerButton, !!selectedRegistrationError && styles.disabledButton]} onPress={beginRegistrationReview}><Text style={styles.primaryButtonText}>Register for Event</Text></TouchableOpacity>
           </View> : null}

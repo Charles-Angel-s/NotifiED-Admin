@@ -55,22 +55,30 @@ function localDate(value: string) {
 async function loadStudentNoticeSummaries(userClient: any, studentId: string): Promise<NoticeSummary[] | null> {
   const now = new Date();
   const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const reminderUntil = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const eventReminderMs = 30 * 60 * 1000;
+  const deadlineReminderMs = 3 * 24 * 60 * 60 * 1000;
+  const deadlineUntil = new Date(now.getTime() + deadlineReminderMs).toISOString();
   try {
-    const [followedResult, recentEventsResult, recentOrganizationsResult, registrationResult, savedResult] = await Promise.all([
+    const [followedResult, recentEventsResult, recentOrganizationsResult, registrationResult, savedResult, changeResult] = await Promise.all([
       userClient.from('student_followed_organizations').select('organization_id').eq('student_id', studentId),
       userClient.from('events')
         .select('id,title,start_datetime,approved_at,venue,organizers')
         .eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(40),
       userClient.from('organizations').select('id,name,approved_at,updated_at')
         .eq('status', 'active').gte('approved_at', since).order('approved_at', { ascending: false }).limit(30),
-      userClient.from('event_registration').select('event_id').eq('student_id', studentId).eq('status', 'registered'),
+      userClient.from('event_registration').select('event_id,registered_at').eq('student_id', studentId).eq('status', 'registered'),
       userClient.from('student_saved_events').select('event_id').eq('student_id', studentId),
+      userClient.rpc('my_event_change_notices'),
     ]);
     if ([followedResult.error, recentEventsResult.error, recentOrganizationsResult.error, registrationResult.error, savedResult.error].some(Boolean)) return null;
+    if (changeResult.error && changeResult.error.code !== 'PGRST202') return null;
 
     const followedIds = new Set((followedResult.data ?? []).map((row: any) => String(row.organization_id)));
-    const summaries: NoticeSummary[] = [];
+    const summaries: NoticeSummary[] = ((changeResult.data ?? []) as {
+      title: string; message: string; changed_at: string;
+    }[]).map(change => ({
+      kind: 'event-change', title: change.title, message: change.message, created_at: change.changed_at,
+    }));
     for (const event of (recentEventsResult.data ?? []) as any[]) {
       const host = (event.organizers ?? []).find((row: any) => (row.organization_role ?? 'host') === 'host' && followedIds.has(String(row.organization_id)));
       const venue = related(event.venue)?.name;
@@ -101,24 +109,37 @@ async function loadStudentNoticeSummaries(userClient: any, studentId: string): P
       }
     }
 
-    const registeredIds = [...new Set((registrationResult.data ?? []).map((row: any) => String(row.event_id)))];
+    const registrationByEvent = new Map<string, string>((registrationResult.data ?? []).map((row: any) =>
+      [String(row.event_id), String(row.registered_at)]));
+    const registeredIds = [...registrationByEvent.keys()];
     if (registeredIds.length) {
       const { data, error } = await userClient.from('events').select('id,title,start_datetime,venue')
-        .eq('status', 'active').in('id', registeredIds).gte('start_datetime', now.toISOString()).lte('start_datetime', reminderUntil);
+        .eq('status', 'active').in('id', registeredIds);
       if (error) return null;
       for (const event of (data ?? []) as any[]) {
+        const registeredAt = registrationByEvent.get(event.id);
+        if (registeredAt && Date.parse(registeredAt) >= Date.parse(since)) {
+          summaries.push({
+            kind: 'registration-confirmed', title: 'Registration confirmed',
+            message: `You are registered for ${event.title}.`, created_at: registeredAt,
+          });
+        }
+        const start = Date.parse(event.start_datetime);
+        if (start <= now.getTime() || start > now.getTime() + eventReminderMs) continue;
         const venue = related(event.venue)?.name;
-        summaries.push({ kind: 'event-reminder', title: 'Your registered event is coming up', message: `${event.title} · ${localDate(event.start_datetime)}${venue ? ` · ${venue}` : ''}`, created_at: now.toISOString() });
+        summaries.push({ kind: 'event-reminder', title: 'Your event starts soon', message: `${event.title} · ${localDate(event.start_datetime)}${venue ? ` · ${venue}` : ''}`, created_at: new Date(start - eventReminderMs).toISOString() });
       }
     }
 
-    const savedIds = [...new Set((savedResult.data ?? []).map((row: any) => String(row.event_id)))];
+    const savedIds: string[] = (savedResult.data ?? []).map((row: any) => String(row.event_id))
+      .filter((id: string) => !registrationByEvent.has(id));
     if (savedIds.length) {
       const { data, error } = await userClient.from('events').select('id,title,registration_deadline')
-        .eq('status', 'active').in('id', savedIds).gte('registration_deadline', now.toISOString()).lte('registration_deadline', reminderUntil);
+        .eq('status', 'active').eq('registration_required', true).in('id', savedIds)
+        .gt('registration_deadline', now.toISOString()).lte('registration_deadline', deadlineUntil);
       if (error) return null;
       for (const event of (data ?? []) as any[]) {
-        summaries.push({ kind: 'registration-deadline', title: 'Registration closes soon for a saved event', message: `${event.title} · deadline ${localDate(event.registration_deadline)}`, created_at: event.registration_deadline });
+        summaries.push({ kind: 'registration-deadline', title: 'Registration closes soon for a saved event', message: `${event.title} · deadline ${localDate(event.registration_deadline)}`, created_at: new Date(Date.parse(event.registration_deadline) - deadlineReminderMs).toISOString() });
       }
     }
 

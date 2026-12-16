@@ -26,7 +26,7 @@ grant select, insert, update, delete on mobile_private.student_push_tokens to au
 grant usage on schema mobile_private to authenticated, service_role;
 grant usage, select on sequence mobile_private.student_push_tokens_id_seq to authenticated;
 grant select, delete on mobile_private.student_push_tokens to service_role;
-create view public.student_push_tokens with (security_invoker = true) as
+create or replace view public.student_push_tokens with (security_invoker = true) as
 select * from mobile_private.student_push_tokens;
 revoke all on public.student_push_tokens from public, anon, authenticated;
 grant select, insert, update, delete on public.student_push_tokens to authenticated;
@@ -168,6 +168,32 @@ create trigger enqueue_organization_push
   on public.organization for each row
   execute function public.enqueue_organization_push_notifications();
 
+create or replace function mobile_private.enqueue_registration_confirmation()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if new.status <> 'registered' then return new; end if;
+  if tg_op = 'UPDATE' and old.status = 'registered' then return new; end if;
+  insert into mobile_private.push_notification_queue (student_id, dedupe_key, title, body, payload)
+  select new.student_id,
+         'registration-confirmed:' || new.id || ':' || extract(epoch from new.registered_at),
+         'Registration confirmed',
+         'You are registered for ' || e.title || '.',
+         jsonb_build_object('eventId', e.id, 'kind', 'registration-confirmed')
+  from public.event e
+  where e.id = new.event_id
+    and exists (select 1 from mobile_private.student_push_tokens t where t.student_id = new.student_id)
+  on conflict (dedupe_key) do nothing;
+  return new;
+end;
+$$;
+revoke all on function mobile_private.enqueue_registration_confirmation() from public, anon, authenticated;
+drop trigger if exists enqueue_registration_confirmation on public.event_registration;
+create trigger enqueue_registration_confirmation
+  after insert or update of status on public.event_registration
+  for each row execute function mobile_private.enqueue_registration_confirmation();
+
 create or replace function public.claim_push_notification_jobs(p_limit integer default 100)
 returns table (id bigint, student_id char(36), title text, body text, payload jsonb, attempts integer)
 language plpgsql
@@ -179,36 +205,61 @@ begin
     raise exception 'Service role only';
   end if;
 
-  -- Queue one reminder per student/event as the event enters its 24-hour window.
+  -- Include the start time in the key so a rescheduled event can get a fresh reminder.
   insert into mobile_private.push_notification_queue (student_id, dedupe_key, title, body, payload)
   select r.student_id,
-         'event-reminder:' || e.id::text || ':' || r.student_id::text,
-         'Your registered event is coming up',
-         e.title || ' starts within 24 hours.',
-         jsonb_build_object('eventId', e.id, 'kind', 'event-reminder')
+         'event-reminder:' || e.id::text || ':' || r.student_id::text || ':' || extract(epoch from e.start_datetime),
+         'Your event starts soon',
+         e.title || ' starts within 30 minutes.',
+         jsonb_build_object('eventId', e.id, 'kind', 'event-reminder', 'targetEpoch', extract(epoch from e.start_datetime))
   from public.event_registration r
   join public.event e on e.id = r.event_id
   join mobile_private.student_push_tokens t on t.student_id = r.student_id
   where r.status = 'registered' and e.status = 'active'
-    and e.start_datetime > now() and e.start_datetime <= now() + interval '24 hours'
+    and e.start_datetime > now() and e.start_datetime <= now() + interval '30 minutes'
   group by r.student_id, e.id, e.title
   on conflict (dedupe_key) do nothing;
 
-  -- A reminder for a saved event when registration closes within 24 hours.
+  -- Remind students who saved the event and still need to register.
   insert into mobile_private.push_notification_queue (student_id, dedupe_key, title, body, payload)
   select saved.student_id,
-         'registration-deadline:' || e.id::text || ':' || saved.student_id::text,
+         'registration-deadline:' || e.id::text || ':' || saved.student_id::text || ':' || extract(epoch from e.registration_deadline),
          'Registration closes soon',
-         'Registration for ' || e.title || ' closes within 24 hours.',
-         jsonb_build_object('eventId', e.id, 'kind', 'registration-deadline')
+         'Registration for ' || e.title || ' closes within 3 days.',
+         jsonb_build_object('eventId', e.id, 'kind', 'registration-deadline', 'targetEpoch', extract(epoch from e.registration_deadline))
   from public.student_saved_events saved
   join public.event e on e.id = saved.event_id
   join mobile_private.student_push_tokens t on t.student_id = saved.student_id
   where e.status = 'active' and e.registration_required = 1
     and e.registration_deadline > now()
-    and e.registration_deadline <= now() + interval '24 hours'
+    and e.registration_deadline <= now() + interval '72 hours'
+    and not exists (select 1 from public.event_registration r
+      where r.student_id = saved.student_id and r.event_id = e.id and r.status = 'registered')
   group by saved.student_id, e.id, e.title
   on conflict (dedupe_key) do nothing;
+
+  -- A queued reminder can become stale before dispatch or a retry.
+  update mobile_private.push_notification_queue q
+  set sent_at = now(), last_error = 'Reminder expired or superseded'
+  where q.sent_at is null
+    and (q.claimed_at is null or q.claimed_at < now() - interval '5 minutes')
+    and q.payload->>'kind' in ('event-reminder', 'registration-deadline')
+    and not exists (
+      select 1 from public.event e
+      where e.id = (q.payload->>'eventId')::char(36) and e.status = 'active'
+        and case q.payload->>'kind'
+          when 'event-reminder' then e.start_datetime > now()
+            and q.payload->'targetEpoch' = to_jsonb(extract(epoch from e.start_datetime))
+            and exists (select 1 from public.event_registration r
+              where r.event_id = e.id and r.student_id = q.student_id and r.status = 'registered')
+          else e.registration_required = 1 and e.registration_deadline > now()
+            and q.payload->'targetEpoch' = to_jsonb(extract(epoch from e.registration_deadline))
+            and exists (select 1 from public.student_saved_events s
+              where s.event_id = e.id and s.student_id = q.student_id)
+            and not exists (select 1 from public.event_registration r
+              where r.event_id = e.id and r.student_id = q.student_id and r.status = 'registered')
+        end
+    );
 
   return query
   with due as (

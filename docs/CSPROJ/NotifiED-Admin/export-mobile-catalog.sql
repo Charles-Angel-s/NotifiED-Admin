@@ -6,6 +6,7 @@ as $$
 declare
   announcements jsonb := '[]'::jsonb;
   officers jsonb := '[]'::jsonb;
+  event_changes jsonb := '[]'::jsonb;
   result jsonb;
 begin
   if to_regclass('public.mobile_public_announcements') is not null then
@@ -18,6 +19,30 @@ begin
       (select d.id, d.organization_id, d.display_name, d.position
        from public.organization_officer_directory d join public.organizations o
        on o.id = d.organization_id where o.status = ''active'') d' into officers;
+  end if;
+
+  -- Keep the export usable while the event management migration is being rolled out.
+  if exists (
+    select 1 from information_schema.columns where table_schema = 'public'
+      and table_name = 'event_change_requests' and column_name = 'change_payload'
+  ) then
+    execute $changes$
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'id', r.id, 'event_id', r.event_id, 'changed_at', r.reviewed_at,
+        'title', case
+          when r.change_payload->>'status' = 'cancelled' then 'Event cancelled'
+          when r.request_type = 'reschedule' or r.change_payload ?| array['start_datetime','end_datetime']
+            then 'Event rescheduled'
+          else 'Event details updated' end,
+        'message', case when r.change_payload->>'status' = 'cancelled'
+          then coalesce(r.base_event->>'title', e.title) || ': ' || coalesce(r.request_reason, 'The organizer cancelled the event.')
+          else coalesce(r.change_payload->>'title', r.base_event->>'title', e.title)
+            || '. Open the event to review the latest details.' end
+      ) order by r.reviewed_at, r.id), '[]'::jsonb)
+      from public.event_change_requests r join public.events e on e.id = r.event_id
+      where r.status = 'approved' and r.change_payload is not null
+        and r.reviewed_at >= now() - interval '90 days'
+    $changes$ into event_changes;
   end if;
 
   with program_rules as (
@@ -77,6 +102,7 @@ begin
       join mobile_organizations o on o.id = l.organization_id and o.status = 'active'), '[]'::jsonb),
     'officers', officers,
     'announcements', announcements,
+    'event_changes', event_changes,
     'event_programs', coalesce((select jsonb_object_agg(pr.event_id, pr.codes)
       from program_rules pr join mobile_events e on e.id = pr.event_id and e.eligible_programs = '@catalog'), '{}'::jsonb)
   ) into result;

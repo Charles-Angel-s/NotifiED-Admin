@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import type { User } from '@supabase/supabase-js'
 import { AdminAccess } from './AdminAccess'
 import { OrganizerRegistration } from './OrganizerRegistration'
 import { PasswordInput } from './PasswordInput'
@@ -11,18 +12,42 @@ import {
   type SubmissionStatus,
 } from './Workspace'
 import { getSupabaseClient } from './supabase'
-import type { EventChangeRequest, PublishedEvent } from './EventChangeRequests'
 import './App.css'
 
 type DbRow = Record<string, any>
 
-const portalRoles = {
-  organizer: { title: 'Organizer', check: 'is_organizer' },
-  admin: { title: 'Admin', check: 'is_admin' },
-  super_admin: { title: 'Super Admin', check: 'is_super_admin' },
+async function loadPublishedEvents(submissionIds: string[]) {
+  if (!submissionIds.length) return new Map<string, DbRow>()
+  const { data, error } = await getSupabaseClient().from('events')
+    .select('id,submission_id,qr_token,title,description,venue:venues(name),venue_details,start_datetime,end_datetime,capacity,registration_required,registration_deadline,poster_url,contact_name,contact_email')
+    .in('submission_id', submissionIds)
+  if (error) throw error
+  return new Map<string, DbRow>((data ?? []).map(event => [event.submission_id, event]))
 }
 
-type PortalRole = keyof typeof portalRoles
+function withPublishedEvent(submission: DemoSubmission, event?: DbRow): DemoSubmission {
+  if (!event || !submission.eventDetails) return submission
+  return {
+    ...submission,
+    title: event.title,
+    description: event.description,
+    publishedEventId: event.id,
+    qrToken: event.qr_token,
+    eventDetails: {
+      ...submission.eventDetails,
+      venue: relation(event.venue)?.name ?? '',
+      venueDetails: event.venue_details ?? '',
+      startDateTime: event.start_datetime,
+      endDateTime: event.end_datetime,
+      capacity: event.capacity == null ? '' : String(event.capacity),
+      registrationRequired: event.registration_required,
+      registrationDeadline: event.registration_deadline ?? '',
+      posterUrl: event.poster_url ?? '',
+      contactName: event.contact_name,
+      contactEmail: event.contact_email,
+    },
+  }
+}
 
 function relation(value: DbRow | DbRow[] | null | undefined): DbRow | undefined {
   return Array.isArray(value) ? value[0] : value ?? undefined
@@ -101,13 +126,30 @@ function ArrowIcon() {
   )
 }
 
+type PortalRole = DemoRole | 'super_admin'
+const roleAccess = {
+  organizer: { label: 'Organizer', rpc: 'is_organizer' },
+  admin: { label: 'Admin', rpc: 'is_admin' },
+  super_admin: { label: 'Super Admin', rpc: 'is_super_admin' },
+} as const
+
+const portalRoleKey = (userId: string) => `notified:portal-role:${userId}`
+
+async function hasPortalRole(role: PortalRole) {
+  const { data, error } = await getSupabaseClient().rpc(roleAccess[role].rpc)
+  if (error) throw new Error('Could not check your portal access. Try again or contact the portal team.')
+  return data === true
+}
+
 function App() {
   const isSuperAdminPage = /^\/super-admin\/?$/.test(window.location.pathname)
+  const authUserId = useRef<string | null | undefined>(undefined)
+  const workspaceUserId = useRef<string | null>(null)
+  const [restoring, setRestoring] = useState(true)
   const [activeRole, setActiveRole] = useState<PortalRole | null>(null)
-  const workspaceRole = activeRole === 'super_admin' ? null : activeRole
   const [signedInEmail, setSignedInEmail] = useState('')
   const [reviewerName, setReviewerName] = useState('')
-  const [selectedRole, setSelectedRole] = useState<DemoRole | null>(null)
+  const [selectedRole, setSignInRole] = useState<DemoRole | null>(null)
   const signInRole = isSuperAdminPage ? 'super_admin' : selectedRole
   const [registering, setRegistering] = useState(false)
   const [loginEmail, setLoginEmail] = useState('')
@@ -118,32 +160,34 @@ function App() {
   const [submissions, setSubmissions] = useState<DemoSubmission[]>([])
   const [organizations, setOrganizations] = useState<DemoOrganization[]>([])
   const [organizationChangeRequests, setOrganizationChangeRequests] = useState<DemoOrganizationChangeRequest[]>([])
-  const [publishedEventRows, setPublishedEventRows] = useState<PublishedEvent[]>([])
-  const [eventChangeRequests, setEventChangeRequests] = useState<EventChangeRequest[]>([])
 
-  async function loadReviewData(role: DemoRole, email: string) {
+  const loadReviewData = useCallback(async (role: DemoRole, userId: string, email: string, isCurrent: () => boolean) => {
     const client = getSupabaseClient()
-    const { data: { user }, error: userError } = await client.auth.getUser()
-    if (userError || !user) throw userError ?? new Error('Your demo session expired. Sign in again.')
+    let organizationQuery = client.from('organization_submissions')
+      .select('*, category:organization_categories(name), school:schools(code,name), contacts:organization_submission_contacts(*), social_links:organization_submission_social_links(*), officers:organization_submission_officers(name,position,student:student(full_name))')
+      .order('submitted_at', { ascending: false })
+    let eventQuery = client.from('event_submissions')
+      .select('*, category:event_categories(name), venue:venues(name), hosting:event_submission_organizations(is_primary,organization_role,organization:organizations(name)), programs:event_submission_eligible_programs(program:programs(code)), years:event_submission_eligible_year_levels(year_level), questions:event_submission_registration_questions(id,prompt,answer_type,is_required,options,sort_order)')
+      .order('submitted_at', { ascending: false })
     let changeQuery = client.from('organization_change_requests')
       .select('*, organization:organizations(id,name,description,goals,category_id,school_id,logo_url,category:organization_categories(name),school:schools(code,name),contacts:organization_contacts(*),social_links:organization_social_links(*)), contacts:organization_change_request_contacts(*), social_links:organization_change_request_social_links(*)')
       .order('submitted_at', { ascending: false })
-    if (role !== 'admin') changeQuery = changeQuery.eq('submitted_by', user.id)
-    const [organizationResult, eventResult, changeResult, directoryResult, categoryResult, schoolResult, eventRequestsResult] = await Promise.all([
-      client.from('organization_submissions')
-        .select('*, category:organization_categories(name), school:schools(code,name), contacts:organization_submission_contacts(*), social_links:organization_submission_social_links(*), officers:organization_submission_officers(name,position,student:student(full_name))')
-        .order('submitted_at', { ascending: false }),
-      client.from('event_submissions')
-        .select('*, category:event_categories(name), venue:venues(name), hosting:event_submission_organizations(is_primary,organization_role,organization:organizations(name)), programs:event_submission_eligible_programs(program:programs(code)), years:event_submission_eligible_year_levels(year_level), questions:event_submission_registration_questions(id,prompt,answer_type,is_required,options,sort_order)')
-        .order('submitted_at', { ascending: false }),
+    if (role === 'organizer') {
+      organizationQuery = organizationQuery.eq('submitted_by', userId)
+      eventQuery = eventQuery.eq('submitted_by', userId)
+      changeQuery = changeQuery.eq('submitted_by', userId)
+    }
+    const [organizationResult, eventResult, changeResult, directoryResult, categoryResult, schoolResult] = await Promise.all([
+      organizationQuery,
+      eventQuery,
       changeQuery,
       client.from('organizations')
         .select('id,name,description,goals,category_id,school_id,logo_url,category:organization_categories(name),school:schools(code,name),contacts:organization_contacts(*),social_links:organization_social_links(*)')
         .eq('status', 'active').order('name'),
       client.from('organization_categories').select('id,name'),
       client.from('schools').select('id,code,name'),
-      client.from('event_change_requests').select('*').order('created_at', { ascending: false }),
     ])
+    if (!isCurrent()) return
     const results = [
       { name: 'organization submissions', result: organizationResult },
       { name: 'event submissions', result: eventResult },
@@ -151,7 +195,6 @@ function App() {
       { name: 'approved organizations', result: directoryResult },
       { name: 'organization categories', result: categoryResult },
       { name: 'schools', result: schoolResult },
-      { name: 'event change requests', result: eventRequestsResult },
     ]
     const failed = results.find(({ result }) => result.error)
     if (failed?.result.error) {
@@ -161,38 +204,12 @@ function App() {
     const approvedEventSubmissionIds = (eventResult.data ?? [])
       .filter((row: DbRow) => row.status === 'approved')
       .map((row: DbRow) => row.id as string)
-    let publishedEvents: DbRow[] = []
-    if (approvedEventSubmissionIds.length) {
-      const { data, error } = await client.from('events')
-        .select('id,submission_id,qr_token,title,description,start_datetime,end_datetime,venue_id,venue_details,registration_deadline,status,venue:venues(name)')
-        .in('submission_id', approvedEventSubmissionIds)
-      if (error) throw new Error(`Could not load event QR codes: ${describeDatabaseError(error)}`)
-      publishedEvents = data ?? []
-    }
-    const publishedEventBySubmission = new Map<string, DbRow>(publishedEvents.map((event) => [event.submission_id, event] as const))
-    const submissionById = new Map<string, DbRow>((eventResult.data ?? []).map((row: DbRow) => [row.id, row]))
-    const mappedPublishedEvents: PublishedEvent[] = publishedEvents
-      .map((row) => ({
-        id: row.id,
-        title: row.title ?? '',
-        description: row.description ?? '',
-        start_datetime: row.start_datetime ?? '',
-        end_datetime: row.end_datetime ?? '',
-        venue_name: relation(row.venue)?.name ?? '',
-        venue_details: row.venue_details ?? '',
-        registration_deadline: row.registration_deadline ?? '',
-        status: String(row.status ?? 'active'),
-        submitted_by: submissionById.get(row.submission_id)?.submitted_by ?? '',
-      }))
-    setPublishedEventRows(role === 'admin' ? mappedPublishedEvents : mappedPublishedEvents.filter((event) => event.submitted_by === user.id))
-    const mappedRequests: EventChangeRequest[] = (eventRequestsResult.data ?? [])
-      .filter((row: DbRow) => role === 'admin' || row.requested_by === user.id)
-      .map((row: DbRow) => ({ ...row, proposed_changes: row.proposed_changes ?? {} }) as EventChangeRequest)
-    setEventChangeRequests(mappedRequests)
+    const publishedEventBySubmission = await loadPublishedEvents(approvedEventSubmissionIds)
+    if (!isCurrent()) return
 
     const categoryNames = new Map<number, string>((categoryResult.data ?? []).map((item: DbRow) => [item.id, item.name]))
     const schoolNames = new Map<number, string>((schoolResult.data ?? []).map((item: DbRow) => [item.id, item.code || item.name]))
-    const sender = (userId: string) => role === 'admin' ? userId : email
+    const sender = (ownerId: string) => ownerId === userId ? email : ownerId
     const orgSubmissions: DemoSubmission[] = (organizationResult.data ?? []).map((row: DbRow) => ({
       id: row.id,
       kind: 'Organization',
@@ -223,7 +240,7 @@ function App() {
       })).filter((item: DbRow) => item.name)
       const hosting = associatedOrganizations.filter((item: DbRow) => item.role === 'host').map((item: DbRow) => item.name)
       const partners = associatedOrganizations.filter((item: DbRow) => item.role === 'partner').map((item: DbRow) => item.name)
-      return {
+      return withPublishedEvent({
         id: row.id,
         kind: 'Event',
         title: row.title,
@@ -234,8 +251,6 @@ function App() {
         status: reviewStatus(row),
         reviewNote: row.rejection_reason ?? undefined,
         reviewerName: row.reviewed_by_name ?? undefined,
-        publishedEventId: publishedEventBySubmission.get(row.id)?.id,
-        qrToken: publishedEventBySubmission.get(row.id)?.qr_token,
         eventDetails: {
           eventType: row.event_type,
           venue: relation(row.venue)?.name ?? '',
@@ -262,7 +277,7 @@ function App() {
             options: question.options ?? [],
           })),
         },
-      }
+      }, publishedEventBySubmission.get(row.id))
     })
     setSubmissions([...orgSubmissions, ...eventSubmissions].sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt)))
 
@@ -292,14 +307,118 @@ function App() {
         reviewerName: row.reviewed_by_name ?? undefined,
       }
     }))
-  }
+  }, [])
+
+  const approvedSubmissionIds = submissions
+    .filter(submission => submission.kind === 'Event' && submission.status === 'Approved')
+    .map(submission => submission.id).join(',')
+
+  useEffect(() => {
+    const userId = workspaceUserId.current
+    if (!activeRole || !userId || !approvedSubmissionIds) return
+    let active = true
+    let refreshing = false
+    async function refreshPublishedEvents() {
+      if (document.hidden || refreshing) return
+      refreshing = true
+      try {
+        const published = await loadPublishedEvents(approvedSubmissionIds.split(','))
+        if (active && workspaceUserId.current === userId) {
+          setSubmissions(current => current.map(submission => withPublishedEvent(submission, published.get(submission.id))))
+        }
+      } catch (error) {
+        console.warn('Could not refresh published events.', error)
+      } finally {
+        refreshing = false
+      }
+    }
+    const timer = window.setInterval(refreshPublishedEvents, 30_000)
+    window.addEventListener('focus', refreshPublishedEvents)
+    window.addEventListener('hashchange', refreshPublishedEvents)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshPublishedEvents)
+      window.removeEventListener('hashchange', refreshPublishedEvents)
+    }
+  }, [activeRole, approvedSubmissionIds])
+
+  const clearWorkspace = useCallback(() => {
+    workspaceUserId.current = null
+    setActiveRole(null)
+    setSignedInEmail('')
+    setReviewerName('')
+    setSubmissions([])
+    setOrganizations([])
+    setOrganizationChangeRequests([])
+    setReviewDataError('')
+  }, [])
+
+  const openWorkspace = useCallback(async (user: User, role: PortalRole, isActive: () => boolean = () => true) => {
+    if (!user.email || !isActive() || (authUserId.current !== undefined && authUserId.current !== user.id)) return
+    clearWorkspace()
+    workspaceUserId.current = user.id
+    const isCurrent = () => isActive() && workspaceUserId.current === user.id
+      && (authUserId.current === undefined || authUserId.current === user.id)
+    setSignedInEmail(user.email)
+    setReviewerName(String(user.user_metadata?.full_name ?? user.user_metadata?.name ?? ''))
+    try {
+      if (role !== 'super_admin') await loadReviewData(role, user.id, user.email, isCurrent)
+    } catch (error) {
+      if (isCurrent()) setReviewDataError(`Could not load the Supabase review queue: ${describeDatabaseError(error)}`)
+    }
+    if (!isCurrent()) return
+    window.localStorage.setItem(portalRoleKey(user.id), role)
+    setActiveRole(role)
+  }, [clearWorkspace, loadReviewData])
+
+  useEffect(() => {
+    let mounted = true
+    let unsubscribe: (() => void) | undefined
+    async function restoreWorkspace() {
+      try {
+        const client = getSupabaseClient()
+        const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
+          authUserId.current = session?.user.id ?? null
+          const currentUserId = workspaceUserId.current
+          if (event === 'SIGNED_OUT' || (currentUserId && session?.user.id !== currentUserId)) {
+            clearWorkspace()
+          }
+        })
+        unsubscribe = () => subscription.unsubscribe()
+        const { data: { session }, error: sessionError } = await client.auth.getSession()
+        if (sessionError) throw sessionError
+        if (!session || !mounted) return
+        const { data: { user }, error: userError } = await client.auth.getUser()
+        if (userError) throw userError
+        if (!mounted || !user?.email_confirmed_at || user.id !== session.user.id) return
+
+        const savedRole = window.localStorage.getItem(portalRoleKey(user.id))
+        const preferred = savedRole === 'admin' ? 'admin' : 'organizer'
+        const fallback = preferred === 'admin' ? 'organizer' : 'admin'
+        const role = isSuperAdminPage
+          ? (await hasPortalRole('super_admin') ? 'super_admin' : null)
+          : (await hasPortalRole(preferred) ? preferred : await hasPortalRole(fallback) ? fallback : null)
+        if (role && mounted) await openWorkspace(user, role, () => mounted)
+      } catch (error) {
+        if (mounted) setSignInError(describeDatabaseError(error))
+      } finally {
+        if (mounted) setRestoring(false)
+      }
+    }
+    void restoreWorkspace()
+    return () => {
+      mounted = false
+      unsubscribe?.()
+    }
+  }, [clearWorkspace, isSuperAdminPage, openWorkspace])
 
   function chooseRole(nextRole: DemoRole, email = '') {
     setRegistering(false)
     setLoginEmail(email)
     setLoginPassword('')
     setSignInError('')
-    setSelectedRole(nextRole)
+    setSignInRole(nextRole)
   }
 
   async function signInAndOpenWorkspace(event: FormEvent<HTMLFormElement>) {
@@ -319,12 +438,9 @@ function App() {
 
       try {
         if (!data.user.email_confirmed_at) throw new Error('Verify your email before signing in.')
-        const role = portalRoles[signInRole]
-        const { data: authorized, error: roleError } = await client.rpc(role.check)
-        if (roleError) throw new Error('Could not check your portal access. Try again or contact the portal team.')
-        if (authorized !== true) {
+        if (!await hasPortalRole(signInRole)) {
           if (signInRole !== 'organizer' || data.user.user_metadata?.registration_flow !== 'organizer') {
-            throw new Error(`This account does not have ${role.title} access.`)
+            throw new Error(`This account does not have ${roleAccess[signInRole].label} access.`)
           }
           // Activate the organizer membership on the first verified sign-in.
           const { error: activationError } = await client.rpc('activate_organizer_account')
@@ -335,25 +451,7 @@ function App() {
         throw accessError
       }
 
-      const email = data.user.email ?? loginEmail.trim()
-      setSignedInEmail(email)
-      if (signInRole === 'super_admin') {
-        setActiveRole(signInRole)
-        return
-      }
-      setReviewerName(String(data.user.user_metadata?.full_name ?? data.user.user_metadata?.name ?? ''))
-      setReviewDataError('')
-      setSubmissions([])
-      setOrganizations([])
-      setOrganizationChangeRequests([])
-      setPublishedEventRows([])
-      setEventChangeRequests([])
-      try {
-        await loadReviewData(signInRole, email)
-      } catch (loadError) {
-        setReviewDataError(`Could not load the Supabase review queue: ${describeDatabaseError(loadError)}`)
-      }
-      setActiveRole(signInRole)
+      await openWorkspace(data.user, signInRole)
     } catch (error) {
       setSignInError(error instanceof Error ? error.message : 'Could not sign in.')
     } finally {
@@ -362,15 +460,18 @@ function App() {
   }
 
   async function returnToRoleSelection() {
-    await getSupabaseClient().auth.signOut({ scope: 'local' })
-    setSignedInEmail('')
-    setActiveRole(null)
+    const { error } = await getSupabaseClient().auth.signOut({ scope: 'local' })
+    if (error) {
+      setReviewDataError(describeDatabaseError(error))
+      return
+    }
+    clearWorkspace()
     resetPortalForm()
   }
 
   function resetPortalForm() {
     setRegistering(false)
-    setSelectedRole(null)
+    setSignInRole(null)
     setLoginPassword('')
     setSignInError('')
   }
@@ -662,31 +763,6 @@ function App() {
       || user.email?.split('@')[0]
       || 'Admin'
 
-    const organizationReviewFunction = table === 'organization_submissions'
-      ? 'review_organization_submission'
-      : table === 'organization_change_requests'
-        ? 'review_organization_change_request'
-        : undefined
-    const organizationReviewArgs = (decision: SubmissionStatus) => table === 'organization_submissions'
-      ? {
-          p_submission_id: id,
-          p_decision: decision === 'Approved' ? 'approved' : decision === 'Needs changes' ? 'needs_changes' : 'denied',
-          p_review_reason: reviewNote?.trim() || null,
-          p_reviewer_name: savedReviewerName,
-        }
-      : {
-          p_request_id: id,
-          p_decision: decision === 'Approved' ? 'approved' : decision === 'Needs changes' ? 'needs_changes' : 'denied',
-          p_review_reason: reviewNote?.trim() || null,
-          p_reviewer_name: savedReviewerName,
-        }
-
-    if (organizationReviewFunction) {
-      const { error } = await client.rpc(organizationReviewFunction, organizationReviewArgs(status))
-      if (error) throw new Error(`Could not save organization review: ${describeDatabaseError(error)}`)
-      return
-    }
-
     if (status === 'Approved') {
       if (!approvalFunction) throw new Error('No approval function is configured for this item.')
       const { data: approvedId, error } = await client.rpc(approvalFunction, table === 'organization_change_requests' || table === 'event_change_requests'
@@ -807,46 +883,25 @@ function App() {
       : item))
   }
 
-  async function submitEventChangeRequest(eventId: string, type: EventChangeRequest['request_type'], changes: Record<string, unknown>, reason: string, requestId?: string) {
-    const client = getSupabaseClient()
-    const { data, error } = await client.rpc('submit_event_change_request', {
-      p_event_id: eventId,
-      p_request_type: type,
-      p_proposed_changes: changes,
-      p_reason: reason,
-      p_request_id: requestId ?? null,
-    })
-    if (error) throw error
-    await loadReviewData(workspaceRole ?? 'organizer', signedInEmail)
-    if (!data) throw new Error('Request was saved but no request ID was returned.')
-  }
-
-  async function reviewEventChangeRequest(id: string, decision: 'approved' | 'denied' | 'needs_changes', reason?: string) {
-    const { error } = await getSupabaseClient().rpc('review_event_change_request', {
-      p_request_id: id,
-      p_decision: decision,
-      p_review_reason: reason ?? null,
-    })
-    if (error) throw error
-    await loadReviewData(workspaceRole ?? 'admin', signedInEmail)
+  if (restoring) {
+    return <main className="portal-loading" aria-busy="true"><p role="status">Opening your workspace…</p></main>
   }
 
   if (activeRole === 'super_admin') {
     return <AdminAccess email={signedInEmail} onSignOut={returnToRoleSelection} />
   }
 
-  if (activeRole) {
+  if (activeRole && workspaceUserId.current) {
     return (
       <Workspace
         role={activeRole}
+        userId={workspaceUserId.current}
         email={signedInEmail}
         dataError={reviewDataError}
         reviewerName={reviewerName}
         submissions={submissions}
         organizations={organizations}
         organizationChangeRequests={organizationChangeRequests}
-        publishedEvents={publishedEventRows}
-        eventChangeRequests={eventChangeRequests}
         onSignOut={returnToRoleSelection}
         onAddSubmission={addSubmission}
         onResubmitOrganizationSubmission={resubmitOrganizationSubmission}
@@ -854,8 +909,6 @@ function App() {
         onReviewSubmission={reviewSubmission}
         onAddOrganizationChangeRequest={addOrganizationChangeRequest}
         onReviewOrganizationChangeRequest={reviewOrganizationChangeRequest}
-        onSubmitEventChangeRequest={submitEventChangeRequest}
-        onReviewEventChangeRequest={reviewEventChangeRequest}
       />
     )
   }
@@ -870,49 +923,23 @@ function App() {
           </a>
 
           <div className="welcome-copy">
-            <p className="eyebrow eyebrow--light">CAMPUS INFORMATION HUB</p>
-            <h1>Good campus<br />days start<br /><em>in the loop.</em></h1>
+            <h1>Campus events and organizations</h1>
             <p className="welcome-copy__description">
-              One place to share the organizations, events, and updates that bring your campus together.
+              Submit proposals, manage published events, and review campus updates.
             </p>
-          </div>
-
-          <div className="campus-art" aria-hidden="true">
-            <div className="campus-art__orbit campus-art__orbit--one" />
-            <div className="campus-art__orbit campus-art__orbit--two" />
-            <div className="campus-art__dot campus-art__dot--one" />
-            <div className="campus-art__dot campus-art__dot--two" />
-            <div className="campus-art__building">
-              <div className="campus-art__roof" />
-              <div className="campus-art__columns"><i /><i /><i /><i /></div>
-              <div className="campus-art__base" />
-            </div>
-            <div className="campus-art__spark campus-art__spark--one">✳</div>
-            <div className="campus-art__spark campus-art__spark--two">✳</div>
-          </div>
-
-          <div className="welcome-footnote">
-            <span className="status-dot" />
-            <span>Built for the people who make campus happen</span>
           </div>
         </div>
       </section>
 
       <section className="login-panel" id="home" aria-labelledby="login-title">
-        <div className="login-panel__topline">
-          <span className="demo-tag"><span /> CAMPUS PORTAL</span>
-          <span className="login-panel__caption">{isSuperAdminPage ? 'NotifiED Super Admin' : 'NotifiED Admin'}</span>
-        </div>
-
         <div className="login-content">
           {registering ? (
             <OrganizerRegistration onBack={resetPortalForm} onSignIn={(email) => chooseRole('organizer', email)} />
           ) : signInRole ? (
             <>
-              {!isSuperAdminPage && (
-                <button type="button" className="back-button form-back-button" disabled={signingIn} onClick={resetPortalForm}>Back to portal</button>
-              )}
-              <h2 id="login-title">{portalRoles[signInRole].title} sign-in</h2>
+              {!isSuperAdminPage && <button type="button" className="back-button form-back-button" disabled={signingIn} onClick={resetPortalForm}>Choose a workspace</button>}
+              <h2 id="login-title">{roleAccess[signInRole].label} sign-in</h2>
+              <p className="login-description">Enter the email and password for your portal account.</p>
               <form className="login-form" onSubmit={signInAndOpenWorkspace}>
                 <label htmlFor="portal-email">Email address</label>
                 <input id="portal-email" type="email" autoComplete="username" required disabled={signingIn} value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} />
@@ -924,8 +951,9 @@ function App() {
             </>
           ) : (
             <>
-              <p className="eyebrow">WELCOME TO NOTIFIED</p>
-              <h2 id="login-title">Open your <span>workspace</span></h2>
+              <h2 id="login-title">Choose your workspace</h2>
+              <p className="login-description">Select a role to sign in to NotifiED.</p>
+              {signInError && <p className="sign-in-error" role="alert">{signInError}</p>}
 
               <div className="role-options">
                 <button className="role-card" type="button" onClick={() => chooseRole('organizer')}>
@@ -950,10 +978,6 @@ function App() {
             </>
           )}
         </div>
-        <footer className="login-footer">
-          <span>NotifiED · Campus, connected.</span>
-          <span>Admin portal</span>
-        </footer>
       </section>
     </main>
   )
