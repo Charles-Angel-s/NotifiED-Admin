@@ -41,3 +41,8 @@ button {
   color: var(--campus-primary);
   background: var(--campus-accent);
 }
+
+:where(button, a, input, select, textarea, summary):focus-visible {
+  outline: 3px solid #4a87c7;
+  outline-offset: 3px;
+}

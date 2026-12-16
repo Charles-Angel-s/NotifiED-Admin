@@ -827,7 +827,7 @@ function App() {
   }
 
   if (restoring) {
-    return <main className="login-panel" aria-busy="true"><p role="status">Opening your workspace?</p></main>
+    return <main className="portal-loading" aria-busy="true"><p role="status">Opening your workspace…</p></main>
   }
 
   if (activeRole === 'super_admin') {
@@ -866,47 +866,23 @@ function App() {
           </a>
 
           <div className="welcome-copy">
-            <p className="eyebrow eyebrow--light">CAMPUS INFORMATION HUB</p>
-            <h1>Good campus<br />days start<br /><em>in the loop.</em></h1>
+            <h1>Campus events and organizations</h1>
             <p className="welcome-copy__description">
-              One place to share the organizations, events, and updates that bring your campus together.
+              Submit proposals, manage published events, and review campus updates.
             </p>
-          </div>
-
-          <div className="campus-art" aria-hidden="true">
-            <div className="campus-art__orbit campus-art__orbit--one" />
-            <div className="campus-art__orbit campus-art__orbit--two" />
-            <div className="campus-art__dot campus-art__dot--one" />
-            <div className="campus-art__dot campus-art__dot--two" />
-            <div className="campus-art__building">
-              <div className="campus-art__roof" />
-              <div className="campus-art__columns"><i /><i /><i /><i /></div>
-              <div className="campus-art__base" />
-            </div>
-            <div className="campus-art__spark campus-art__spark--one">✳</div>
-            <div className="campus-art__spark campus-art__spark--two">✳</div>
-          </div>
-
-          <div className="welcome-footnote">
-            <span className="status-dot" />
-            <span>Built for the people who make campus happen</span>
           </div>
         </div>
       </section>
 
       <section className="login-panel" id="home" aria-labelledby="login-title">
-        <div className="login-panel__topline">
-          <span className="demo-tag"><span /> CAMPUS PORTAL</span>
-          <span className="login-panel__caption">{isSuperAdminPage ? 'NotifiED Super Admin' : 'NotifiED Admin'}</span>
-        </div>
-
         <div className="login-content">
           {registering ? (
             <OrganizerRegistration onBack={resetPortalForm} onSignIn={(email) => chooseRole('organizer', email)} />
           ) : signInRole ? (
             <>
-              {!isSuperAdminPage && <button type="button" className="back-button form-back-button" disabled={signingIn} onClick={resetPortalForm}>Back to portal</button>}
+              {!isSuperAdminPage && <button type="button" className="back-button form-back-button" disabled={signingIn} onClick={resetPortalForm}>Choose a workspace</button>}
               <h2 id="login-title">{roleAccess[signInRole].label} sign-in</h2>
+              <p className="login-description">Enter the email and password for your portal account.</p>
               <form className="login-form" onSubmit={signInAndOpenWorkspace}>
                 <label htmlFor="portal-email">Email address</label>
                 <input id="portal-email" type="email" autoComplete="username" required disabled={signingIn} value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} />
@@ -918,8 +894,8 @@ function App() {
             </>
           ) : (
             <>
-              <p className="eyebrow">WELCOME TO NOTIFIED</p>
-              <h2 id="login-title">Open your <span>workspace</span></h2>
+              <h2 id="login-title">Choose your workspace</h2>
+              <p className="login-description">Select a role to sign in to NotifiED.</p>
               {signInError && <p className="sign-in-error" role="alert">{signInError}</p>}
 
               <div className="role-options">
@@ -945,10 +921,6 @@ function App() {
             </>
           )}
         </div>
-        <footer className="login-footer">
-          <span>NotifiED · Campus, connected.</span>
-          <span>Admin portal</span>
-        </footer>
       </section>
     </main>
   )

@@ -1,3 +1,4 @@
+import { useDialogFocus } from './useDialogFocus'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { getSupabaseClient } from './supabase'
 
@@ -72,6 +73,7 @@ function ChangeDialog({ event, action, venues, onClose, onSubmitted }: {
   const [requestId] = useState(() => crypto.randomUUID())
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const dialogRef = useDialogFocus(saving ? null : onClose)
   const update = <Key extends keyof EventFields>(key: Key, value: EventFields[Key]) =>
     setDraft(current => ({ ...current, [key]: value }))
   const effectiveDeadline = draft.registration_deadline
@@ -113,7 +115,7 @@ function ChangeDialog({ event, action, venues, onClose, onSubmitted }: {
 
   return (
     <div className="dialog-backdrop" role="presentation">
-      <section className="submission-dialog" role="dialog" aria-modal="true" aria-labelledby="event-action-title">
+      <section className="submission-dialog" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="event-action-title">
         <div className="dialog-heading">
           <h2 id="event-action-title">{actions[action]}</h2>
           <button className="button button--quiet" type="button" onClick={onClose} disabled={saving} aria-label="Close dialog">×</button>
@@ -241,7 +243,8 @@ function RequestCard({ request, admin, venues, onReviewed }: {
   )
 }
 
-export function EventManagement({ admin, userId, eventIds, onActivityChange, selection, onSelectionChange }: {
+export function EventManagement({ visible, admin, userId, eventIds, onActivityChange, selection, onSelectionChange }: {
+  visible: boolean
   admin: boolean
   userId: string
   eventIds: string[]
@@ -303,44 +306,46 @@ export function EventManagement({ admin, userId, eventIds, onActivityChange, sel
   const pendingIds = new Set(requests.filter(request => request.status === 'pending').map(request => request.event_id))
   const selectedEvent = selection && events.find(event => event.id === selection.eventId)
   const canManageSelected = selectedEvent && selectedEvent.status === 'active' && !pendingIds.has(selectedEvent.id)
-  const visible = requests.filter(request => filter === 'all' || request.status === filter)
+  const visibleRequests = requests.filter(request => filter === 'all' || request.status === filter)
   const recentChanges = requests.filter(request =>
     request.status === 'approved' && request.reviewed_at &&
     Date.now() - Date.parse(request.reviewed_at) < 7 * 24 * 60 * 60 * 1000)
   return (
-    <section className="submissions-section" id="event-management">
-      <div className="submissions-section__heading"><h2>{admin ? 'Event change requests' : 'Manage approved events'}</h2>
-        <button className="button button--quiet" type="button" onClick={() => void refresh()}>Refresh</button></div>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-      {!admin && <div className="submission-list">
-        {events.length === 0 && !error && <p>Approved events will appear here.</p>}
-        {events.map(event => <article key={event.id} className="change-request-card">
-          <h3>{event.title}</h3>
-          <p>{formatDate(event.start_datetime)} · {event.status === 'cancelled' ? 'Cancelled' : pendingIds.has(event.id) ? 'Change pending' : 'Published'}</p>
-          {event.status === 'active' && !pendingIds.has(event.id) && <div className="dialog-actions">
-            {(['edit', 'reschedule', 'cancel'] as const).map(action =>
-              <button type="button" className="button button--secondary" key={action} onClick={() => onSelectionChange({ eventId: event.id, action })}>{actions[action]}</button>)}
-          </div>}
-        </article>)}
-      </div>}
-      {!admin && <h3>Request history</h3>}
-      {admin && recentChanges.length > 0 && <p role="status">
-        {recentChanges.length} published event {recentChanges.length === 1 ? 'change' : 'changes'} in the last 7 days.
-        {' '}<button className="button button--quiet" type="button" onClick={() => setFilter('approved')}>View changes</button>
-      </p>}
-      <div className="filter-row" role="group" aria-label="Filter event requests">
-        {(['all', 'pending', 'approved', 'rejected'] as const).map(item => <button type="button" key={item}
-          className={`filter-chip${filter === item ? ' filter-chip--active' : ''}`} onClick={() => setFilter(item)}>
-          {item === 'rejected' ? 'Returned' : item[0].toUpperCase() + item.slice(1)}
-          {item === 'pending' && <span>{requests.filter(request => request.status === 'pending').length}</span>}
-        </button>)}
-      </div>
-      <div className="change-request-list">
-        {visible.length === 0 && !error && <p>No event change requests in this view.</p>}
-        {visible.map(request => <RequestCard key={request.id} request={request} admin={admin} venues={venues}
-          onReviewed={() => { setNotice('Review saved.'); void refresh() }} />)}
-      </div>
+    <>
+      <section className="submissions-section" id="event-management" hidden={!visible}>
+        <div className="submissions-section__heading"><p>{admin ? 'Review changes to published events.' : 'Edit, reschedule, or cancel your published events.'}</p>
+          <button className="button button--quiet" type="button" onClick={() => void refresh()}>Refresh</button></div>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+        {!admin && <div className="submission-list">
+          {events.length === 0 && !error && <p>Approved events will appear here.</p>}
+          {events.map(event => <article key={event.id} className="change-request-card">
+            <h3>{event.title}</h3>
+            <p>{formatDate(event.start_datetime)} · {event.status === 'cancelled' ? 'Cancelled' : pendingIds.has(event.id) ? 'Change pending' : 'Published'}</p>
+            {event.status === 'active' && !pendingIds.has(event.id) && <div className="dialog-actions">
+              {(['edit', 'reschedule', 'cancel'] as const).map(action =>
+                <button type="button" className="button button--secondary" key={action} onClick={() => onSelectionChange({ eventId: event.id, action })}>{actions[action]}</button>)}
+            </div>}
+          </article>)}
+        </div>}
+        {!admin && <h3>Request history</h3>}
+        {admin && recentChanges.length > 0 && <p role="status">
+          {recentChanges.length} published event {recentChanges.length === 1 ? 'change' : 'changes'} in the last 7 days.
+          {' '}<button className="button button--quiet" type="button" onClick={() => setFilter('approved')}>View changes</button>
+        </p>}
+        <div className="filter-row" role="group" aria-label="Filter event requests">
+          {(['all', 'pending', 'approved', 'rejected'] as const).map(item => <button type="button" key={item}
+            className={`filter-chip${filter === item ? ' filter-chip--active' : ''}`} aria-pressed={filter === item} onClick={() => setFilter(item)}>
+            {item === 'rejected' ? 'Returned' : item[0].toUpperCase() + item.slice(1)}
+            {item === 'pending' && <span>{requests.filter(request => request.status === 'pending').length}</span>}
+          </button>)}
+        </div>
+        <div className="change-request-list">
+          {visibleRequests.length === 0 && !error && <p>No event change requests in this view.</p>}
+          {visibleRequests.map(request => <RequestCard key={request.id} request={request} admin={admin} venues={venues}
+            onReviewed={() => { setNotice('Review saved.'); void refresh() }} />)}
+        </div>
+      </section>
       {selection && (canManageSelected ? (
         <ChangeDialog key={selection.eventId + selection.action} event={selectedEvent} action={selection.action} venues={venues}
           onClose={() => onSelectionChange(null)}
@@ -350,7 +355,7 @@ export function EventManagement({ admin, userId, eventIds, onActivityChange, sel
           <section className="submission-dialog" role="dialog" aria-modal="true" aria-labelledby="event-action-unavailable">
             <div className="dialog-heading"><h2 id="event-action-unavailable">Manage event</h2></div>
             <div className="submission-form">
-              <p role="status">{error || (!loaded ? 'Loading the published event?'
+              <p role="status">{error || (!loaded ? 'Loading the published event…'
                 : selectedEvent?.status === 'cancelled' ? 'This event was cancelled.'
                 : selectedEvent && pendingIds.has(selectedEvent.id) ? 'This event already has a change waiting for review.'
                 : 'This published event is unavailable to this account.')}</p>
@@ -359,6 +364,6 @@ export function EventManagement({ admin, userId, eventIds, onActivityChange, sel
           </section>
         </div>
       ))}
-    </section>
+    </>
   )
 }
