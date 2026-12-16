@@ -12,6 +12,10 @@ Run the read-only [event-change-requests-preflight.sql](./event-change-requests-
 
 The migration is repeatable for its `create if not exists`, `add column if not exists`, indexes, and `create or replace function` statements. It also converts legacy request statuses and constraints, so do not assume it is safe for every existing table shape. Compare the preflight output with the request fields below. The migration maps legacy `rejected` to `denied`, or to `needs_changes` when `review_decision` says so; other legacy status values must be reconciled explicitly. If old request columns are `NOT NULL` without defaults and are not populated by the new RPC, adapt the RPC insert/update to preserve those requirements. The migration now stops instead of dropping an `events` status check that does not mention `cancelled`; update that specific check in staging to retain its existing allowed statuses plus `cancelled`, then rerun. Review any dependencies before changing status column types.
 
+## Organization review decisions
+
+Apply [organization-review-decisions.sql](./organization-review-decisions.sql) after [organization-contacts-social-migration.sql](./organization-contacts-social-migration.sql) and [admin-review-decisions.sql](./admin-review-decisions.sql). It adds admin-only RPCs for approving, denying, and requesting changes on organization submissions and organization update requests. Decisions and reviewer details are saved within the database functions, so the portal does not need direct admin `UPDATE` access to those tables.
+
 ## Published event change requests
 
 Apply [event-change-requests.sql](./event-change-requests.sql) after the core event schema, role helper functions (`is_organizer()` and `is_admin()`), and the event submission tables exist. The migration creates or upgrades `public.event_change_requests`, adds the `cancelled` event status, and installs these server-side RPCs:

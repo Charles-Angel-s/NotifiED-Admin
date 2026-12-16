@@ -610,6 +610,31 @@ function App() {
       || user.email?.split('@')[0]
       || 'Admin'
 
+    const organizationReviewFunction = table === 'organization_submissions'
+      ? 'review_organization_submission'
+      : table === 'organization_change_requests'
+        ? 'review_organization_change_request'
+        : undefined
+    const organizationReviewArgs = (decision: SubmissionStatus) => table === 'organization_submissions'
+      ? {
+          p_submission_id: id,
+          p_decision: decision === 'Approved' ? 'approved' : decision === 'Needs changes' ? 'needs_changes' : 'denied',
+          p_review_reason: reviewNote?.trim() || null,
+          p_reviewer_name: savedReviewerName,
+        }
+      : {
+          p_request_id: id,
+          p_decision: decision === 'Approved' ? 'approved' : decision === 'Needs changes' ? 'needs_changes' : 'denied',
+          p_review_reason: reviewNote?.trim() || null,
+          p_reviewer_name: savedReviewerName,
+        }
+
+    if (organizationReviewFunction) {
+      const { error } = await client.rpc(organizationReviewFunction, organizationReviewArgs(status))
+      if (error) throw new Error(`Could not save organization review: ${describeDatabaseError(error)}`)
+      return
+    }
+
     if (status === 'Approved') {
       if (!approvalFunction) throw new Error('No approval function is configured for this item.')
       const { data: approvedId, error } = await client.rpc(approvalFunction, table === 'organization_change_requests' || table === 'event_change_requests'
