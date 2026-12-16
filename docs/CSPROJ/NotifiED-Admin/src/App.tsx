@@ -10,6 +10,7 @@ import {
   type SubmissionStatus,
 } from './Workspace'
 import { getSupabaseClient } from './supabase'
+import type { EventChangeRequest, PublishedEvent } from './EventChangeRequests'
 import './App.css'
 
 type DbRow = Record<string, any>
@@ -105,6 +106,8 @@ function App() {
   const [submissions, setSubmissions] = useState<DemoSubmission[]>([])
   const [organizations, setOrganizations] = useState<DemoOrganization[]>([])
   const [organizationChangeRequests, setOrganizationChangeRequests] = useState<DemoOrganizationChangeRequest[]>([])
+  const [publishedEventRows, setPublishedEventRows] = useState<PublishedEvent[]>([])
+  const [eventChangeRequests, setEventChangeRequests] = useState<EventChangeRequest[]>([])
 
   async function loadReviewData(role: DemoRole, email: string) {
     const client = getSupabaseClient()
@@ -114,7 +117,7 @@ function App() {
       .select('*, organization:organizations(id,name,description,goals,category_id,school_id,logo_url,category:organization_categories(name),school:schools(code,name),contacts:organization_contacts(*),social_links:organization_social_links(*)), contacts:organization_change_request_contacts(*), social_links:organization_change_request_social_links(*)')
       .order('submitted_at', { ascending: false })
     if (role !== 'admin') changeQuery = changeQuery.eq('submitted_by', user.id)
-    const [organizationResult, eventResult, changeResult, directoryResult, categoryResult, schoolResult] = await Promise.all([
+    const [organizationResult, eventResult, changeResult, directoryResult, categoryResult, schoolResult, eventRequestsResult] = await Promise.all([
       client.from('organization_submissions')
         .select('*, category:organization_categories(name), school:schools(code,name), contacts:organization_submission_contacts(*), social_links:organization_submission_social_links(*), officers:organization_submission_officers(name,position,student:student(full_name))')
         .order('submitted_at', { ascending: false }),
@@ -127,6 +130,7 @@ function App() {
         .eq('status', 'active').order('name'),
       client.from('organization_categories').select('id,name'),
       client.from('schools').select('id,code,name'),
+      client.from('event_change_requests').select('*').order('created_at', { ascending: false }),
     ])
     const results = [
       { name: 'organization submissions', result: organizationResult },
@@ -135,6 +139,7 @@ function App() {
       { name: 'approved organizations', result: directoryResult },
       { name: 'organization categories', result: categoryResult },
       { name: 'schools', result: schoolResult },
+      { name: 'event change requests', result: eventRequestsResult },
     ]
     const failed = results.find(({ result }) => result.error)
     if (failed?.result.error) {
@@ -147,12 +152,31 @@ function App() {
     let publishedEvents: DbRow[] = []
     if (approvedEventSubmissionIds.length) {
       const { data, error } = await client.from('events')
-        .select('id,submission_id,qr_token')
+        .select('id,submission_id,qr_token,title,description,start_datetime,end_datetime,venue_id,venue_details,registration_deadline,status,venue:venues(name)')
         .in('submission_id', approvedEventSubmissionIds)
       if (error) throw new Error(`Could not load event QR codes: ${describeDatabaseError(error)}`)
       publishedEvents = data ?? []
     }
     const publishedEventBySubmission = new Map<string, DbRow>(publishedEvents.map((event) => [event.submission_id, event] as const))
+    const submissionById = new Map<string, DbRow>((eventResult.data ?? []).map((row: DbRow) => [row.id, row]))
+    const mappedPublishedEvents: PublishedEvent[] = publishedEvents
+      .map((row) => ({
+        id: row.id,
+        title: row.title ?? '',
+        description: row.description ?? '',
+        start_datetime: row.start_datetime ?? '',
+        end_datetime: row.end_datetime ?? '',
+        venue_name: relation(row.venue)?.name ?? '',
+        venue_details: row.venue_details ?? '',
+        registration_deadline: row.registration_deadline ?? '',
+        status: String(row.status ?? 'active'),
+        submitted_by: submissionById.get(row.submission_id)?.submitted_by ?? '',
+      }))
+    setPublishedEventRows(role === 'admin' ? mappedPublishedEvents : mappedPublishedEvents.filter((event) => event.submitted_by === user.id))
+    const mappedRequests: EventChangeRequest[] = (eventRequestsResult.data ?? [])
+      .filter((row: DbRow) => role === 'admin' || row.requested_by === user.id)
+      .map((row: DbRow) => ({ ...row, proposed_changes: row.proposed_changes ?? {} }) as EventChangeRequest)
+    setEventChangeRequests(mappedRequests)
 
     const categoryNames = new Map<number, string>((categoryResult.data ?? []).map((item: DbRow) => [item.id, item.name]))
     const schoolNames = new Map<number, string>((schoolResult.data ?? []).map((item: DbRow) => [item.id, item.code || item.name]))
@@ -305,6 +329,8 @@ function App() {
       setSubmissions([])
       setOrganizations([])
       setOrganizationChangeRequests([])
+      setPublishedEventRows([])
+      setEventChangeRequests([])
       try {
         await loadReviewData(signInRole, email)
       } catch (loadError) {
@@ -619,6 +645,31 @@ function App() {
       || user.email?.split('@')[0]
       || 'Admin'
 
+    const organizationReviewFunction = table === 'organization_submissions'
+      ? 'review_organization_submission'
+      : table === 'organization_change_requests'
+        ? 'review_organization_change_request'
+        : undefined
+    const organizationReviewArgs = (decision: SubmissionStatus) => table === 'organization_submissions'
+      ? {
+          p_submission_id: id,
+          p_decision: decision === 'Approved' ? 'approved' : decision === 'Needs changes' ? 'needs_changes' : 'denied',
+          p_review_reason: reviewNote?.trim() || null,
+          p_reviewer_name: savedReviewerName,
+        }
+      : {
+          p_request_id: id,
+          p_decision: decision === 'Approved' ? 'approved' : decision === 'Needs changes' ? 'needs_changes' : 'denied',
+          p_review_reason: reviewNote?.trim() || null,
+          p_reviewer_name: savedReviewerName,
+        }
+
+    if (organizationReviewFunction) {
+      const { error } = await client.rpc(organizationReviewFunction, organizationReviewArgs(status))
+      if (error) throw new Error(`Could not save organization review: ${describeDatabaseError(error)}`)
+      return
+    }
+
     if (status === 'Approved') {
       if (!approvalFunction) throw new Error('No approval function is configured for this item.')
       const { data: approvedId, error } = await client.rpc(approvalFunction, table === 'organization_change_requests' || table === 'event_change_requests'
@@ -739,6 +790,30 @@ function App() {
       : item))
   }
 
+  async function submitEventChangeRequest(eventId: string, type: EventChangeRequest['request_type'], changes: Record<string, unknown>, reason: string, requestId?: string) {
+    const client = getSupabaseClient()
+    const { data, error } = await client.rpc('submit_event_change_request', {
+      p_event_id: eventId,
+      p_request_type: type,
+      p_proposed_changes: changes,
+      p_reason: reason,
+      p_request_id: requestId ?? null,
+    })
+    if (error) throw error
+    await loadReviewData(activeRole ?? 'organizer', signedInEmail)
+    if (!data) throw new Error('Request was saved but no request ID was returned.')
+  }
+
+  async function reviewEventChangeRequest(id: string, decision: 'approved' | 'denied' | 'needs_changes', reason?: string) {
+    const { error } = await getSupabaseClient().rpc('review_event_change_request', {
+      p_request_id: id,
+      p_decision: decision,
+      p_review_reason: reason ?? null,
+    })
+    if (error) throw error
+    await loadReviewData(activeRole ?? 'admin', signedInEmail)
+  }
+
   if (activeRole) {
     return (
       <Workspace
@@ -749,6 +824,8 @@ function App() {
         submissions={submissions}
         organizations={organizations}
         organizationChangeRequests={organizationChangeRequests}
+        publishedEvents={publishedEventRows}
+        eventChangeRequests={eventChangeRequests}
         onSignOut={returnToRoleSelection}
         onAddSubmission={addSubmission}
         onResubmitOrganizationSubmission={resubmitOrganizationSubmission}
@@ -756,6 +833,8 @@ function App() {
         onReviewSubmission={reviewSubmission}
         onAddOrganizationChangeRequest={addOrganizationChangeRequest}
         onReviewOrganizationChangeRequest={reviewOrganizationChangeRequest}
+        onSubmitEventChangeRequest={submitEventChangeRequest}
+        onReviewEventChangeRequest={reviewEventChangeRequest}
       />
     )
   }

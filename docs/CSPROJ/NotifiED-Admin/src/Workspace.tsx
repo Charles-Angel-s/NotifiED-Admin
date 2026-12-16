@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { getSupabaseClient } from './supabase'
+import { EventChangeRequests, type EventChangeRequest, type PublishedEvent } from './EventChangeRequests'
 import './Workspace.css'
 
 export type DemoRole = 'organizer' | 'admin'
@@ -225,6 +226,8 @@ type WorkspaceProps = {
   submissions: DemoSubmission[]
   organizations: DemoOrganization[]
   organizationChangeRequests: DemoOrganizationChangeRequest[]
+  publishedEvents: PublishedEvent[]
+  eventChangeRequests: EventChangeRequest[]
   onSignOut: () => void
   onAddSubmission: (submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onResubmitOrganizationSubmission: (id: string, submission: Omit<DemoSubmission, 'id' | 'submittedAt' | 'status'>) => Promise<void>
@@ -232,6 +235,8 @@ type WorkspaceProps = {
   onReviewSubmission: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
   onAddOrganizationChangeRequest: (request: Omit<DemoOrganizationChangeRequest, 'id' | 'submittedAt' | 'status'>) => Promise<void>
   onReviewOrganizationChangeRequest: (id: string, status: SubmissionStatus, reviewNote?: string, reviewerName?: string) => Promise<void>
+  onSubmitEventChangeRequest: (eventId: string, type: EventChangeRequest['request_type'], changes: Record<string, unknown>, reason: string, requestId?: string) => Promise<void>
+  onReviewEventChangeRequest: (id: string, decision: 'approved' | 'denied' | 'needs_changes', reason?: string) => Promise<void>
   reviewerName: string
 }
 
@@ -1555,6 +1560,8 @@ export function Workspace({
   submissions,
   organizations,
   organizationChangeRequests,
+  publishedEvents,
+  eventChangeRequests,
   onSignOut,
   onAddSubmission,
   onResubmitOrganizationSubmission,
@@ -1562,6 +1569,8 @@ export function Workspace({
   onReviewSubmission,
   onAddOrganizationChangeRequest,
   onReviewOrganizationChangeRequest,
+  onSubmitEventChangeRequest,
+  onReviewEventChangeRequest,
 }: WorkspaceProps) {
   const [filter, setFilter] = useState<Filter>(role === 'admin' ? 'Pending' : 'All')
   const [kindFilter, setKindFilter] = useState<SubmissionKindFilter>('All')
@@ -1612,6 +1621,10 @@ export function Workspace({
           <a className="workspace-nav__item" href="#organization-changes">
             <span className="nav-glyph">↻</span> {isAdmin ? 'Organization updates' : 'Organization updates'}
             {isAdmin && pendingChangeCount > 0 && <span className="nav-count">{pendingChangeCount}</span>}
+          </a>
+          <a className="workspace-nav__item" href="#event-changes">
+            <span className="nav-glyph">↻</span> {isAdmin ? 'Event changes' : 'My event requests'}
+            {isAdmin && eventChangeRequests.filter((request) => request.status === 'pending').length > 0 && <span className="nav-count">{eventChangeRequests.filter((request) => request.status === 'pending').length}</span>}
           </a>
         </nav>
         <div className="sidebar-bottom">
@@ -1739,6 +1752,13 @@ export function Workspace({
               )}
             </div>
           </section>
+          <EventChangeRequests
+            isAdmin={isAdmin}
+            events={publishedEvents}
+            requests={eventChangeRequests}
+            onSubmit={onSubmitEventChangeRequest}
+            onReview={onReviewEventChangeRequest}
+          />
           <footer className="workspace-footer">NotifiED <span>·</span> Campus information hub</footer>
         </div>
       </section>
