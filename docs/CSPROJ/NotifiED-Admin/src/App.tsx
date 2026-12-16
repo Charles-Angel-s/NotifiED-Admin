@@ -861,7 +861,7 @@ function App() {
   }
 
   return (
-    <main className={isSuperAdminPage ? 'portal-shell super-admin-theme' : 'portal-shell'}>
+    <main className="portal-shell">
       <section className="welcome-panel" aria-label="About NotifiED">
         <div className="welcome-panel__inner">
           <a className="brand" href="#home" aria-label="NotifiED portal">

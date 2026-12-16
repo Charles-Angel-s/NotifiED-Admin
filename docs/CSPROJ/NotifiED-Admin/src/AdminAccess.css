@@ -9,8 +9,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 18px clamp(20px, 5vw, 72px);
-  background: var(--super-admin-yellow);
-  color: var(--campus-text);
+  background: var(--campus-primary);
+  color: #fff;
 }
 
 .admin-access__header > div {
