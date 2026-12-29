@@ -82,6 +82,8 @@ create table public.event_registration (
   student_id char(36) not null references public.student(id) on delete cascade,
   status varchar(20) not null default 'registered' check (status in ('registered','cancelled')),
   registered_at timestamptz not null default now(),
+  cancellation_reason text,
+  cancelled_at timestamptz,
   attendee_name varchar(255),
   attendee_student_number varchar(50),
   attendee_email varchar(320),
@@ -305,6 +307,7 @@ begin
     trim(p_attendee->>'attendee_program'), nullif(trim(p_attendee->>'attendee_year_level'), ''),
     trim(p_attendee->>'attendee_section'))
   on conflict (event_id, student_id) do update set status = 'registered', registered_at = now(),
+    cancellation_reason = null, cancelled_at = null,
     attendee_name = excluded.attendee_name, attendee_student_number = excluded.attendee_student_number,
     attendee_email = excluded.attendee_email, attendee_program = excluded.attendee_program,
     attendee_year_level = excluded.attendee_year_level, attendee_section = excluded.attendee_section
@@ -313,5 +316,49 @@ begin
 end $$;
 revoke all on function public.register_mobile_event(text, jsonb) from public, anon, authenticated;
 grant execute on function public.register_mobile_event(text, jsonb) to authenticated;
+
+create function public.cancel_mobile_event(p_event_id text, p_reason text)
+returns public.event_registration
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  registration public.event_registration;
+  reason text := nullif(btrim(p_reason), '');
+begin
+  if (select auth.uid()) is null then
+    raise exception 'Sign in before cancelling a registration';
+  end if;
+  if reason is null then
+    raise exception 'A cancellation reason is required';
+  end if;
+  if length(reason) > 500 then
+    raise exception 'The cancellation reason must be 500 characters or fewer';
+  end if;
+
+  select r.* into registration
+  from public.event_registration r
+  where r.event_id = p_event_id
+    and r.student_id = (select auth.uid())::text
+  for update;
+
+  if not found then
+    raise exception 'Your registration for this event was not found';
+  end if;
+  if registration.status <> 'registered' then
+    raise exception 'This registration is already cancelled';
+  end if;
+
+  update public.event_registration r
+  set status = 'cancelled',
+      cancellation_reason = reason,
+      cancelled_at = clock_timestamp()
+  where r.id = registration.id
+  returning r.* into registration;
+
+  return registration;
+end;
+$$;
+revoke all on function public.cancel_mobile_event(text, text) from public, anon, authenticated;
+grant execute on function public.cancel_mobile_event(text, text) to authenticated;
 
 commit;

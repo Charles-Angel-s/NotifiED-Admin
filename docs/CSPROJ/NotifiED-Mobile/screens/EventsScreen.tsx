@@ -60,8 +60,15 @@ type StudentProfile = {
   program_name: string;
 };
 
-type Registration = { event_id: string; status: 'registered' | 'cancelled' };
+type Registration = {
+  event_id: string;
+  status: 'registered' | 'cancelled';
+  registered_at?: string;
+  cancelled_at?: string | null;
+  cancellation_reason?: string | null;
+};
 type EventSection = 'all' | 'registrations' | 'saved';
+type RegistrationFilter = 'registered' | 'cancelled' | 'all';
 type RegistrationDetails = {
   attendee_name: string;
   attendee_student_number: string;
@@ -111,10 +118,11 @@ export default function EventsScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const [events, setEvents] = useState<EventRow[]>([]);
-  const [registrations, setRegistrations] = useState<Record<string, Registration['status']>>({});
+  const [registrations, setRegistrations] = useState<Record<string, Registration>>({});
   const [savedEventIds, setSavedEventIds] = useState<string[]>([]);
   const [followedOrganizationIds, setFollowedOrganizationIds] = useState<string[]>([]);
   const [section, setSection] = useState<EventSection>('all');
+  const [registrationFilter, setRegistrationFilter] = useState<RegistrationFilter>('registered');
   const [student, setStudent] = useState<StudentProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -126,6 +134,9 @@ export default function EventsScreen() {
   const [showRegistrationReview, setShowRegistrationReview] = useState(false);
   const [registrationDetails, setRegistrationDetails] = useState<RegistrationDetails | null>(null);
   const [savingRegistration, setSavingRegistration] = useState(false);
+  const [showCancellationForm, setShowCancellationForm] = useState(false);
+  const [cancellationReason, setCancellationReason] = useState('');
+  const [cancellingRegistration, setCancellingRegistration] = useState(false);
   const [savingSavedEventId, setSavingSavedEventId] = useState<string | null>(null);
   const [showScanner, setShowScanner] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -139,7 +150,7 @@ export default function EventsScreen() {
     navigation.setParams({ eventId: undefined, openRegistration: undefined });
     if (event) {
       setSelectedEvent(event);
-      if (openRegistration && event.registration_required && registrations[event.id] !== 'registered' && !eligibilityMessage(event, student)) {
+      if (openRegistration && event.registration_required && registrations[event.id]?.status !== 'registered' && !eligibilityMessage(event, student)) {
         setRegistrationDetails(student ? {
           attendee_name: student.full_name,
           attendee_student_number: student.student_number,
@@ -151,7 +162,7 @@ export default function EventsScreen() {
         setShowRegistrationReview(true);
       } else {
         setShowRegistrationReview(false);
-        if (openRegistration && registrations[event.id] === 'registered') Alert.alert('Already registered', 'You already have a registration for this event.');
+        if (openRegistration && registrations[event.id]?.status === 'registered') Alert.alert('Already registered', 'You already have a registration for this event.');
         else if (openRegistration && event.registration_required) Alert.alert('Registration unavailable', eligibilityMessage(event, student) || 'Registration is not available for this event.');
       }
     } else {
@@ -174,7 +185,7 @@ export default function EventsScreen() {
         ? supabase.from('student').select('id,full_name,email,student_number,program_code,program_name,year_level,section').eq('id', session.userId).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
       session?.userId
-        ? supabase.from('event_registration').select('event_id,status').eq('student_id', session.userId)
+        ? supabase.from('event_registration').select('event_id,status,registered_at,cancelled_at,cancellation_reason').eq('student_id', session.userId)
         : Promise.resolve({ data: [], error: null }),
       session?.userId
         ? supabase.from('student_followed_organizations').select('organization_id').eq('student_id', session.userId)
@@ -257,7 +268,7 @@ export default function EventsScreen() {
     }
 
     setSelectedEvent(current => current ? hydratedEvents.find(event => event.id === current.id) ?? null : null);
-    setRegistrations(Object.fromEntries(registrationsData.map((row: any) => [row.event_id, row.status])));
+    setRegistrations(Object.fromEntries(registrationsData.map((row: any) => [row.event_id, row as Registration])));
     setFollowedOrganizationIds((followedResult.data ?? []).map((row: any) => row.organization_id));
     setSavedEventIds(savedData.map((row: any) => row.event_id));
     setLoading(false);
@@ -321,7 +332,9 @@ export default function EventsScreen() {
     const source = section === 'all'
       ? upcomingEvents
       : section === 'registrations'
-        ? events.filter((event) => registrations[event.id] === 'registered')
+        ? events.filter((event) => registrationFilter === 'all'
+          ? Boolean(registrations[event.id])
+          : registrations[event.id]?.status === registrationFilter)
         : events.filter((event) => savedEventIds.includes(event.id));
     return source.filter((event) => {
       if (categoryFilter !== 'All' && one(event.category)?.name !== categoryFilter) return false;
@@ -329,11 +342,12 @@ export default function EventsScreen() {
       return [event.title, event.description, one(event.category)?.name, one(event.venue)?.name, event.host_name, ...eventHosts(event, 'host'), ...eventHosts(event, 'partner')]
         .some((value) => value?.toLowerCase().includes(query));
     }).sort((left, right) => new Date(left.start_datetime).getTime() - new Date(right.start_datetime).getTime());
-  }, [events, upcomingEvents, registrations, savedEventIds, section, search, categoryFilter]);
+  }, [events, upcomingEvents, registrations, registrationFilter, savedEventIds, section, search, categoryFilter]);
 
   const selectedRegistrationError = cachedEventsOnly
     ? 'Connect to the internet to check eligibility and register for this event.'
     : selectedEvent ? eligibilityMessage(selectedEvent, student) : '';
+  const selectedRegistration = selectedEvent ? registrations[selectedEvent.id] : undefined;
   const featuredEvents = section === 'all'
     ? followedEvents.filter((event) => filteredEvents.some((filtered) => filtered.id === event.id))
     : [];
@@ -370,7 +384,7 @@ export default function EventsScreen() {
       return;
     }
     setSavingRegistration(true);
-    const existingStatus = registrations[selectedEvent.id];
+    const existingStatus = registrations[selectedEvent.id]?.status;
     const registrationPayload = {
       ...registrationDetails,
       attendee_name: registrationDetails.attendee_name.trim(),
@@ -389,11 +403,57 @@ export default function EventsScreen() {
       Alert.alert('Registration not completed', result.error.message || 'The event could not be registered. Please try again.');
       return;
     }
-    setRegistrations((current) => ({ ...current, [selectedEvent.id]: 'registered' }));
+    setRegistrations((current) => ({ ...current, [selectedEvent.id]: {
+      event_id: selectedEvent.id,
+      status: 'registered',
+      registered_at: (result.data as any)?.registered_at ?? new Date().toISOString(),
+      cancelled_at: null,
+      cancellation_reason: null,
+    } }));
     setEvents((current) => current.map((event) => event.id === selectedEvent.id ? { ...event, registered_count: event.registered_count + (existingStatus === 'registered' ? 0 : 1) } : event));
     setSelectedEvent((current) => current?.id === selectedEvent.id ? { ...current, registered_count: current.registered_count + (existingStatus === 'registered' ? 0 : 1) } : current);
     setShowRegistrationReview(false);
     Alert.alert('You’re registered', `Your registration for ${selectedEvent.title} is confirmed.`);
+  }
+
+  async function cancelRegistration() {
+    if (!selectedEvent || registrations[selectedEvent.id]?.status !== 'registered' || cancellingRegistration) return;
+    const reason = cancellationReason.trim();
+    if (!reason) {
+      Alert.alert('Reason required', 'Please tell us why you are cancelling this registration.');
+      return;
+    }
+    setCancellingRegistration(true);
+    try {
+      const result = await supabase.rpc('cancel_mobile_event', {
+        p_event_id: selectedEvent.id,
+        p_reason: reason,
+      });
+      if (result.error) {
+        Alert.alert('Could not cancel registration', result.error.message || 'Please try again. Your registration is unchanged.');
+        return;
+      }
+      const cancelledAt = (result.data as any)?.cancelled_at ?? new Date().toISOString();
+      setRegistrations((current) => ({ ...current, [selectedEvent.id]: {
+        ...current[selectedEvent.id],
+        status: 'cancelled',
+        cancelled_at: cancelledAt,
+        cancellation_reason: reason,
+      } }));
+      setEvents((current) => current.map((event) => event.id === selectedEvent.id
+        ? { ...event, registered_count: Math.max(0, event.registered_count - 1) }
+        : event));
+      setSelectedEvent((current) => current?.id === selectedEvent.id
+        ? { ...current, registered_count: Math.max(0, current.registered_count - 1) }
+        : current);
+      setShowCancellationForm(false);
+      setCancellationReason('');
+      Alert.alert('Registration cancelled', `Your registration for ${selectedEvent.title} was cancelled.`);
+    } catch (error) {
+      Alert.alert('Could not cancel registration', error instanceof Error ? error.message : 'Please try again. Your registration is unchanged.');
+    } finally {
+      setCancellingRegistration(false);
+    }
   }
 
   async function toggleSavedEvent(event: EventRow) {
@@ -412,7 +472,8 @@ export default function EventsScreen() {
   }
 
   function renderEventCard(event: EventRow, featured = false) {
-    const registered = registrations[event.id] === 'registered';
+    const registrationStatus = registrations[event.id]?.status;
+    const registered = registrationStatus === 'registered';
     const closed = registrationClosed(event);
     const saved = savedEventIds.includes(event.id);
     const isPast = new Date(event.end_datetime).getTime() < Date.now();
@@ -424,7 +485,7 @@ export default function EventsScreen() {
         <View style={styles.cardMetaRow}>
           <View style={styles.categoryLabelRow}>{featured ? <><Icon name="sparkle" size={13} color={colors.warning} /><Text style={styles.featuredLabel}>Featured · </Text></> : null}<Text style={styles.categoryLabel}>{one(event.category)?.name ?? 'Campus event'}</Text></View>
           <View style={styles.cardActions}>
-            {event.status === 'cancelled' ? <Text style={styles.pastBadge}>Cancelled</Text> : registered ? <Text style={styles.registeredBadge}>Registered</Text> : null}
+            {event.status === 'cancelled' ? <Text style={styles.pastBadge}>Event cancelled</Text> : registered ? <Text style={styles.registeredBadge}>Registered</Text> : registrationStatus === 'cancelled' ? <Text style={styles.pastBadge}>Registration cancelled</Text> : null}
             <TouchableOpacity style={styles.saveButton} disabled={savingSavedEventId === event.id} onPress={() => void toggleSavedEvent(event)} accessibilityRole="button" accessibilityLabel={saved ? `Remove ${event.title} from saved events` : `Save ${event.title}`}>
               <Icon name="star" size={19} color={saved ? colors.warning : colors.textMuted} filled={saved} />
             </TouchableOpacity>
@@ -472,6 +533,19 @@ export default function EventsScreen() {
           {categories.map((category) => <TouchableOpacity key={category} style={[styles.chip, categoryFilter === category && styles.chipSelected]} onPress={() => setCategoryFilter(category)}><Text style={[styles.chipText, categoryFilter === category && styles.chipTextSelected]}>{category}</Text></TouchableOpacity>)}
         </ScrollView>
 
+        {section === 'registrations' ? <>
+          <Text style={styles.registrationFilterLabel}>Registration status</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+            {([
+              ['registered', 'Registered'],
+              ['cancelled', 'Cancelled'],
+              ['all', 'All statuses'],
+            ] as [RegistrationFilter, string][]).map(([key, label]) => <TouchableOpacity key={key} style={[styles.chip, registrationFilter === key && styles.chipSelected]} onPress={() => setRegistrationFilter(key)}>
+              <Text style={[styles.chipText, registrationFilter === key && styles.chipTextSelected]}>{label}</Text>
+            </TouchableOpacity>)}
+          </ScrollView>
+        </> : null}
+
         {error ? <View style={styles.errorBox}><Text style={styles.errorText}>{error}</Text><TouchableOpacity onPress={() => void loadEvents()}><Text style={styles.retryText}>Refresh data</Text></TouchableOpacity></View> : null}
         {featuredEvents.length ? <>
           <View style={styles.listHeadingRow}><Text style={styles.listHeading}>Featured for you</Text><Text style={styles.featureCount}>{featuredEvents.length}</Text></View>
@@ -484,21 +558,21 @@ export default function EventsScreen() {
 
         {listedEvents.length === 0 && featuredEvents.length === 0 ? (
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>{section === 'registrations' ? 'No registrations yet' : section === 'saved' ? 'No saved events yet' : events.length ? 'No matching events' : 'No upcoming events yet'}</Text>
-            <Text style={styles.emptyText}>{section === 'registrations' ? 'Events you register for will stay here, including after they end.' : section === 'saved' ? 'Tap the star on an event to save it for later.' : events.length ? 'Try a different search or category.' : 'Approved campus events will appear here.'}</Text>
+            <Text style={styles.emptyTitle}>{section === 'registrations' && registrationFilter === 'cancelled' ? 'No cancelled registrations' : section === 'registrations' ? 'No registrations yet' : section === 'saved' ? 'No saved events yet' : events.length ? 'No matching events' : 'No upcoming events yet'}</Text>
+            <Text style={styles.emptyText}>{section === 'registrations' && registrationFilter === 'cancelled' ? 'Cancelled event registrations will appear here with their status.' : section === 'registrations' ? 'Events you register for will stay here, including after they end.' : section === 'saved' ? 'Tap the star on an event to save it for later.' : events.length ? 'Try a different search or category.' : 'Approved campus events will appear here.'}</Text>
           </View>
         ) : listedEvents.map((event) => renderEventCard(event))}
       </ScrollView>
 
-      <Modal visible={!!selectedEvent} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { setSelectedEvent(null); setShowRegistrationReview(false); }}>
+      <Modal visible={!!selectedEvent} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { setSelectedEvent(null); setShowRegistrationReview(false); setShowCancellationForm(false); }}>
         {selectedEvent && <View style={styles.modalScreen}>
           <View style={styles.modalHeader}>
-            <Text style={styles.modalHeaderTitle}>{showRegistrationReview ? 'Review registration' : 'Event details'}</Text>
-            <TouchableOpacity onPress={() => { setSelectedEvent(null); setShowRegistrationReview(false); }}><Text style={styles.closeButton}>Close</Text></TouchableOpacity>
+            <Text style={styles.modalHeaderTitle}>{showCancellationForm ? 'Cancel registration' : showRegistrationReview ? 'Review registration' : 'Event details'}</Text>
+            <TouchableOpacity onPress={() => { setSelectedEvent(null); setShowRegistrationReview(false); setShowCancellationForm(false); }}><Text style={styles.closeButton}>Close</Text></TouchableOpacity>
           </View>
           <View style={styles.modalBody}>
           <ScrollView contentContainerStyle={styles.modalContent}>
-            {!showRegistrationReview ? <>
+            {!showRegistrationReview && !showCancellationForm ? <>
               <View style={styles.detailHero}>
                 {selectedEvent.poster_url ? <Image source={{ uri: selectedEvent.poster_url }} style={styles.detailHeroImage} resizeMode="cover" /> : null}
                 <View style={styles.heroShade} />
@@ -532,17 +606,33 @@ export default function EventsScreen() {
               </View>
 
               <View style={styles.registrationStatus}>
-                <View style={styles.statusCheck}>{registrations[selectedEvent.id] === 'registered' ? <Icon name="check" size={18} color={colors.success} /> : <View style={styles.statusOpenMark} />}</View>
+                <View style={styles.statusCheck}>{selectedRegistration?.status === 'registered' ? <Icon name="check" size={18} color={colors.success} /> : <View style={styles.statusOpenMark} />}</View>
                 <View style={styles.statusCopy}>
                   <Text style={styles.statusLabel}>Registration status</Text>
-                  <Text style={[styles.statusValue, registrations[selectedEvent.id] === 'registered' && styles.statusRegistered]}>{selectedEvent.status === 'cancelled' ? 'Event cancelled' : registrations[selectedEvent.id] === 'registered' ? 'Registered' : selectedEvent.registration_required ? (cachedEventsOnly ? 'Unavailable offline' : selectedRegistrationError ? 'Closed' : 'Open') : 'Not required'}</Text>
-                  <Text style={styles.statusHint}>{selectedEvent.status === 'cancelled' ? 'Booking history is retained.' : selectedEvent.registration_deadline ? `Closes ${formatDateTime(selectedEvent.registration_deadline)}` : selectedEvent.registration_required ? 'Register before the event starts' : 'You can attend without registering'}</Text>
+                  <Text style={[styles.statusValue, selectedRegistration?.status === 'registered' && styles.statusRegistered, selectedRegistration?.status === 'cancelled' && styles.statusCancelled]}>{selectedRegistration?.status === 'cancelled' ? 'Registration cancelled' : selectedEvent.status === 'cancelled' ? 'Event cancelled' : selectedRegistration?.status === 'registered' ? 'Registered' : selectedEvent.registration_required ? (cachedEventsOnly ? 'Unavailable offline' : selectedRegistrationError ? 'Closed' : 'Open') : 'Not required'}</Text>
+                  <Text style={styles.statusHint}>{selectedRegistration?.status === 'cancelled'
+                    ? `Cancelled ${selectedRegistration.cancelled_at ? formatDateTime(selectedRegistration.cancelled_at) : ''}`.trim()
+                    : selectedEvent.status === 'cancelled' ? 'Booking history is retained.' : selectedEvent.registration_deadline ? `Closes ${formatDateTime(selectedEvent.registration_deadline)}` : selectedEvent.registration_required ? 'Register before the event starts' : 'You can attend without registering'}</Text>
                 </View>
                 {selectedEvent.status !== 'cancelled' && selectedEvent.capacity !== null ? <View style={styles.slotsCopy}><Text style={styles.statusLabel}>Slots available</Text><Text style={styles.slotsValue}>{Math.max(0, selectedEvent.capacity - selectedEvent.registered_count)} / {selectedEvent.capacity}</Text></View> : null}
               </View>
 
+              {selectedRegistration?.status === 'cancelled' && selectedRegistration.cancellation_reason ? <View style={styles.detailPanel}><Text style={styles.sectionTitle}>Your cancellation reason</Text><Text style={styles.bodyText}>{selectedRegistration.cancellation_reason}</Text></View> : null}
               {selectedEvent.contact_name || selectedEvent.contact_email ? <View style={styles.detailPanel}><Text style={styles.sectionTitle}>Event contact</Text>{selectedEvent.contact_name ? <Text style={styles.bodyText}>{selectedEvent.contact_name}</Text> : null}{selectedEvent.contact_email ? <TouchableOpacity onPress={() => void Linking.openURL(`mailto:${selectedEvent.contact_email}`)}><Text style={styles.linkText}>{selectedEvent.contact_email}</Text></TouchableOpacity> : null}</View> : null}
-              {selectedEvent.status !== 'cancelled' && registrations[selectedEvent.id] === 'registered' ? <View style={styles.successBox}><Text style={styles.successText}>You’re registered for this event.</Text></View> : null}
+              {selectedEvent.status !== 'cancelled' && selectedRegistration?.status === 'registered' ? <>
+                <View style={styles.successBox}><Text style={styles.successText}>You are registered for this event.</Text></View>
+                <TouchableOpacity style={styles.cancelRegistrationButton} onPress={() => { setCancellationReason(''); setShowCancellationForm(true); }} accessibilityRole="button"><Text style={styles.cancelRegistrationText}>Cancel registration</Text></TouchableOpacity>
+              </> : null}
+            </> : showCancellationForm ? <>
+              <Text style={styles.detailTitle}>{selectedEvent.title}</Text>
+              <Text style={styles.bodyText}>Tell us why you are cancelling. Your place will be released and your registration status will stay in your history.</Text>
+              <Text style={styles.cancellationLabel}>Cancellation reason (required)</Text>
+              <TextInput value={cancellationReason} onChangeText={setCancellationReason} placeholder="Enter your reason" placeholderTextColor={colors.textMuted} style={styles.cancellationInput} multiline maxLength={500} textAlignVertical="top" accessibilityLabel="Required reason for cancelling registration" />
+              <Text style={styles.cancellationCount}>{cancellationReason.length}/500</Text>
+              <TouchableOpacity disabled={cancellingRegistration || !cancellationReason.trim()} style={[styles.primaryButton, styles.cancelSubmitButton, (cancellingRegistration || !cancellationReason.trim()) && styles.disabledButton]} onPress={() => void cancelRegistration()}>
+                {cancellingRegistration ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryButtonText}>Submit reason and cancel</Text>}
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.secondaryButton} onPress={() => setShowCancellationForm(false)}><Text style={styles.secondaryButtonText}>Keep my registration</Text></TouchableOpacity>
             </> : <>
               <Text style={styles.detailTitle}>{selectedEvent.title}</Text>
               <Text style={styles.bodyText}>Your saved details are filled in below. Review and edit your registration details before confirming.</Text>
@@ -563,7 +653,7 @@ export default function EventsScreen() {
               <TouchableOpacity style={styles.secondaryButton} onPress={() => setShowRegistrationReview(false)}><Text style={styles.secondaryButtonText}>Back to event</Text></TouchableOpacity>
             </>}
           </ScrollView>
-          {!showRegistrationReview && selectedEvent.status !== 'cancelled' && selectedEvent.registration_required && registrations[selectedEvent.id] !== 'registered' ? <View style={styles.modalFooter}>
+          {!showRegistrationReview && !showCancellationForm && selectedEvent.status !== 'cancelled' && selectedEvent.registration_required && selectedRegistration?.status !== 'registered' ? <View style={styles.modalFooter}>
             {selectedRegistrationError ? <Text style={styles.footerError}>{selectedRegistrationError}</Text> : null}
             <TouchableOpacity disabled={!!selectedRegistrationError} style={[styles.primaryButton, styles.footerButton, !!selectedRegistrationError && styles.disabledButton]} onPress={beginRegistrationReview}><Text style={styles.primaryButtonText}>Register for Event</Text></TouchableOpacity>
           </View> : null}
@@ -649,6 +739,7 @@ const styles = StyleSheet.create({
   chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   chipText: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
   chipTextSelected: { color: colors.onPrimary },
+  registrationFilterLabel: { color: colors.text, fontSize: 13, fontWeight: '700', marginBottom: spacing.xs },
   resultCount: { color: colors.textMuted, fontSize: 12, marginBottom: spacing.sm },
   eventCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.card, overflow: 'hidden', marginBottom: spacing.lg, ...shadow.card },
   poster: { width: '100%', height: 190, backgroundColor: colors.primaryTint },
@@ -714,6 +805,7 @@ const styles = StyleSheet.create({
   statusLabel: { color: colors.textMuted, fontSize: 10 },
   statusValue: { color: colors.success, fontSize: 16, fontWeight: '800', marginTop: 2 },
   statusRegistered: { color: colors.primary },
+  statusCancelled: { color: colors.danger },
   statusHint: { color: colors.textMuted, fontSize: 10, marginTop: 2 },
   slotsCopy: { borderLeftColor: '#B6DCCB', borderLeftWidth: 1, paddingLeft: spacing.sm, alignItems: 'flex-start' },
   slotsValue: { color: colors.success, fontSize: 14, fontWeight: '900', marginTop: 3 },
@@ -732,6 +824,12 @@ const styles = StyleSheet.create({
   secondaryButtonText: { color: colors.primary, fontSize: 14, fontWeight: '700' },
   successBox: { backgroundColor: colors.successTint, borderRadius: radius.button, padding: spacing.md, marginTop: spacing.lg },
   successText: { color: colors.success, fontSize: 14, fontWeight: '700' },
+  cancelRegistrationButton: { minHeight: 46, borderRadius: radius.button, borderWidth: 1, borderColor: colors.danger, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', marginTop: spacing.md },
+  cancelRegistrationText: { color: colors.danger, fontSize: 14, fontWeight: '800' },
+  cancellationLabel: { color: colors.text, fontSize: 13, fontWeight: '700', marginTop: spacing.xl, marginBottom: spacing.xs },
+  cancellationInput: { minHeight: 130, borderColor: colors.border, borderWidth: 1, borderRadius: radius.button, backgroundColor: colors.surface, color: colors.text, fontSize: 15, lineHeight: 22, padding: spacing.md },
+  cancellationCount: { color: colors.textMuted, fontSize: 11, textAlign: 'right', marginTop: spacing.xs },
+  cancelSubmitButton: { backgroundColor: colors.danger },
   profileReviewCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.card, paddingHorizontal: spacing.md, marginVertical: spacing.lg },
   profileLine: { paddingVertical: spacing.sm, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth },
   profileLabel: { color: colors.textMuted, fontSize: 11, fontWeight: '600' },
