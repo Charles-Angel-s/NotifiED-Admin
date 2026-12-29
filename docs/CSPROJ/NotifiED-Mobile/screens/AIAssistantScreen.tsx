@@ -23,8 +23,8 @@ import { supabase } from '../utils/supabase';
 import { colors, radius, shadow, spacing } from '../theme';
 import Icon from '../components/Icon';
 
-type AssistantAction = { type: 'open_event_registration'; eventId: string; eventTitle: string };
-type Message = { id: string; role: 'user' | 'assistant'; content: string; action?: AssistantAction };
+type AssistantAction = { type: 'register_event' | 'save_event' | 'unsave_event' | 'follow_organization' | 'unfollow_organization'; targetId: string; title: string };
+type Message = { id: string; role: 'user' | 'assistant'; content: string; action?: AssistantAction; suggestions?: string[] };
 
 function renderAssistantMessage(content: string) {
   return content.split(/(\*\*[^*]+\*\*)/g).map((part, index) => {
@@ -45,7 +45,7 @@ const STARTERS = [
   'What events are happening today?',
   'Where is the next campus event?',
   'Recommend an event for me',
-  'Help me register for an event',
+  'Recommend an organization for me',
   'What are in my notifications?',
 ];
 
@@ -148,17 +148,23 @@ export default function AIAssistantScreen() {
       if (error) throw error;
       const reply = typeof data?.reply === 'string' && data.reply.trim()
         ? data.reply.trim()
-        : 'I couldn’t find an answer in the event information currently available.';
+        : 'I couldn?t find an answer in the event information currently available.';
+      const action = ['register_event', 'save_event', 'unsave_event', 'follow_organization', 'unfollow_organization'].includes(data?.action?.type)
+        && typeof data.action.targetId === 'string'
+        && typeof data.action.title === 'string'
+        ? data.action as AssistantAction
+        : undefined;
       setMessages((current) => [...current, {
         id: `${Date.now()}-assistant`,
         role: 'assistant',
-        content: reply,
-        action: data?.action?.type === 'open_event_registration'
-          && typeof data.action.eventId === 'string'
-          && typeof data.action.eventTitle === 'string'
-          ? data.action as AssistantAction
+        content: action?.type === 'register_event' ? `Registering you for ${action.title} now.` : reply,
+        action: action?.type === 'register_event' ? undefined : action,
+        suggestions: Array.isArray(data?.suggestions)
+          ? data.suggestions.filter((item: unknown): item is string => typeof item === 'string').slice(0, 3)
           : undefined,
       }]);
+      // The student's explicit registration request is consent to submit using the validated RPC.
+      if (action?.type === 'register_event') void performAssistantAction(action);
     } catch (error) {
       console.warn('Event assistant request failed', error);
       setMessages((current) => [...current, {
@@ -178,11 +184,77 @@ export default function AIAssistantScreen() {
     ]);
   }
 
-  function openRegistration(action: AssistantAction) {
-    navigation.navigate('Dashboard', {
-      screen: 'Events',
-      params: { eventId: action.eventId, openRegistration: true },
-    });
+  function confirmAssistantAction(action: AssistantAction) {
+    const isRegistration = action.type === 'register_event';
+    const isSave = action.type === 'save_event' || action.type === 'unsave_event';
+    const affirmative = action.type === 'save_event' || action.type === 'follow_organization';
+    Alert.alert(
+      isRegistration ? 'Confirm registration' : isSave ? (affirmative ? 'Save event?' : 'Remove saved event?') : (affirmative ? 'Follow organization?' : 'Unfollow organization?'),
+      isRegistration
+        ? `Ramsey will submit your registration for “${action.title}” using your student profile. Continue?`
+        : isSave
+          ? `${affirmative ? 'Add' : 'Remove'} “${action.title}” ${affirmative ? 'to' : 'from'} your saved events?`
+          : `${affirmative ? 'Follow' : 'Unfollow'} “${action.title}”?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Confirm', onPress: () => { void performAssistantAction(action); } },
+      ],
+    );
+  }
+
+  async function performAssistantAction(action: AssistantAction) {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Please sign in again to continue.');
+      let error: { message?: string } | null = null;
+      if (action.type === 'register_event') {
+        const { data: student, error: profileError } = await supabase.from('student')
+          .select('full_name,email,student_number,program_name,year_level,section').eq('id', user.id).maybeSingle();
+        if (profileError) throw profileError;
+        if (!student?.full_name || !student.email || !student.student_number || !student.program_name || !student.section) {
+          throw new Error('Complete your name, email, student number, program, and section in Profile Setup first.');
+        }
+        const result = await supabase.rpc('register_mobile_event', {
+          p_event_id: action.targetId,
+          p_attendee: {
+            attendee_name: student.full_name,
+            attendee_student_number: student.student_number,
+            attendee_email: student.email,
+            attendee_program: student.program_name,
+            attendee_year_level: student.year_level ? String(student.year_level) : null,
+            attendee_section: student.section,
+          },
+        });
+        error = result.error;
+      } else if (action.type === 'save_event' || action.type === 'unsave_event') {
+        const result = action.type === 'save_event'
+          ? await supabase.from('student_saved_events').insert({ student_id: user.id, event_id: action.targetId })
+          : await supabase.from('student_saved_events').delete().eq('student_id', user.id).eq('event_id', action.targetId);
+        error = result.error;
+      } else {
+        const result = action.type === 'follow_organization'
+          ? await supabase.from('student_followed_organizations').upsert(
+              { student_id: user.id, organization_id: action.targetId },
+              { onConflict: 'student_id,organization_id', ignoreDuplicates: true },
+            )
+          : await supabase.from('student_followed_organizations').delete().eq('student_id', user.id).eq('organization_id', action.targetId);
+        error = result.error;
+      }
+      if (error) throw new Error(error.message || 'The action could not be completed.');
+      const completed = action.type === 'register_event' ? `You’re registered for ${action.title}.`
+        : action.type === 'save_event' ? `Saved ${action.title} to your events.`
+          : action.type === 'unsave_event' ? `Removed ${action.title} from your saved events.`
+            : action.type === 'follow_organization' ? `You’re now following ${action.title}.`
+              : `You unfollowed ${action.title}.`;
+      setMessages((current) => [...current, { id: `${Date.now()}-action`, role: 'assistant', content: completed }]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Please try again.';
+      if (action.type === 'register_event') {
+        setMessages((current) => [...current, { id: `${Date.now()}-action-error`, role: 'assistant', content: `I could not complete your registration. ${message}` }]);
+      } else {
+        Alert.alert('Action not completed', message);
+      }
+    }
   }
 
   function closeAssistant() {
@@ -233,7 +305,7 @@ export default function AIAssistantScreen() {
           contentContainerStyle={styles.messages}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.disclaimer}>Ramsey uses your school, program, year level, and recent chat to personalize replies. Chat history stays on this device; recent messages are sent to the AI service. If you ask about notifications, summaries of your current in-app notices are also sent for that reply. Check official event details before making plans.</Text>
+          <Text style={styles.disclaimer}>Ramsey can use your profile, campus events, organizations, saved items, follows, and recent chat to help with NotifiED. Chat history stays on this device; recent messages and the profile details needed for your request are sent to the AI service. A clear request to register submits your registration; Ramsey asks before changing saved events or organization follows.</Text>
           {messages.map((message) => (
             <View key={message.id} style={[styles.messageRow, message.role === 'user' && styles.userRow]}>
               <View style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>
@@ -241,10 +313,19 @@ export default function AIAssistantScreen() {
                   {message.role === 'assistant' ? renderAssistantMessage(message.content) : message.content}
                 </Text>
                 {message.action ? (
-                  <Pressable style={styles.actionButton} onPress={() => openRegistration(message.action!)} accessibilityRole="button">
-                    <Icon name="calendar" size={17} color={colors.primary} />
-                    <Text style={styles.actionButtonText}>Review registration</Text>
+                  <Pressable style={styles.actionButton} onPress={() => confirmAssistantAction(message.action!)} accessibilityRole="button">
+                    <Icon name={message.action.type.includes('organization') ? 'organizations' : message.action.type.includes('save') ? 'bookmark' : 'calendar'} size={17} color={colors.primary} />
+                    <Text style={styles.actionButtonText}>{message.action.type === 'register_event' ? 'Confirm registration' : message.action.type === 'save_event' ? 'Save event' : message.action.type === 'unsave_event' ? 'Remove saved event' : message.action.type === 'follow_organization' ? 'Follow organization' : 'Unfollow organization'}</Text>
                   </Pressable>
+                ) : null}
+                {message.role === 'assistant' && message.suggestions?.length ? (
+                  <View style={styles.followUps}>
+                    {message.suggestions.map((suggestion) => (
+                      <TouchableOpacity key={suggestion} style={styles.followUp} onPress={() => void sendMessage(suggestion)} disabled={sending} accessibilityRole="button">
+                        <Text style={styles.followUpText}>{suggestion}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
                 ) : null}
               </View>
             </View>
@@ -350,6 +431,9 @@ const styles = StyleSheet.create({
   starters: { gap: spacing.sm, marginTop: spacing.sm },
   starter: { alignSelf: 'flex-start', maxWidth: '95%', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.pill, borderColor: colors.border, borderWidth: 1, backgroundColor: colors.surface },
   starterText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+  followUps: { gap: spacing.xs, marginTop: spacing.sm },
+  followUp: { alignSelf: 'flex-start', maxWidth: '100%', paddingHorizontal: spacing.sm, paddingVertical: 7, borderRadius: radius.pill, borderColor: colors.border, borderWidth: 1, backgroundColor: colors.background },
+  followUpText: { color: colors.primary, fontSize: 12, fontWeight: '700' },
   composer: { paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.sm, minHeight: 68, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.divider, flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm },
   input: { flex: 1, maxHeight: 110, minHeight: 44, paddingHorizontal: spacing.md, paddingTop: 11, paddingBottom: 10, borderRadius: 22, backgroundColor: colors.background, borderColor: colors.border, borderWidth: 1, color: colors.text, fontSize: 15 },
   sendButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
